@@ -1,4 +1,7 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Storage;
 using WDAS.Application.Abstractions;
 using WDAS.Domain.Entities;
 
@@ -75,7 +78,25 @@ public class WdasDbContext : DbContext, IApplicationDbContext, IUnitOfWork
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(WdasDbContext).Assembly);
         ApplySqlServerSafeDeleteBehaviors(modelBuilder);
+        ConfigureDocumentRecordNumber(modelBuilder);
         base.OnModelCreating(modelBuilder);
+    }
+
+    /// <summary>
+    /// PostgreSQL allows multiple identity columns; SQL Server/SQLite allow only one per table.
+    /// RecordNumber is database-generated on PostgreSQL and assigned in SaveChanges elsewhere.
+    /// </summary>
+    private void ConfigureDocumentRecordNumber(ModelBuilder modelBuilder)
+    {
+        var recordNumber = modelBuilder.Entity<Document>().Property(d => d.RecordNumber);
+
+        if (Database.IsNpgsql())
+        {
+            recordNumber.ValueGeneratedOnAdd().UseIdentityColumn();
+            return;
+        }
+
+        recordNumber.ValueGeneratedNever();
     }
 
     /// <summary>
@@ -125,6 +146,58 @@ public class WdasDbContext : DbContext, IApplicationDbContext, IUnitOfWork
             }
         }
 
+        if (!Database.IsNpgsql())
+        {
+            await EnsureDocumentRecordNumbersAsync(cancellationToken);
+        }
+
         return await base.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task EnsureDocumentRecordNumbersAsync(CancellationToken cancellationToken)
+    {
+        var pending = ChangeTracker.Entries<Document>()
+            .Where(entry => entry.State == EntityState.Added && entry.Entity.RecordNumber == 0)
+            .Select(entry => entry.Entity)
+            .ToList();
+
+        if (pending.Count == 0)
+        {
+            return;
+        }
+
+        if (Database.IsSqlServer())
+        {
+            // Must use a direct scalar query: EF SqlQueryRaw wraps SQL in a derived table,
+            // and SQL Server rejects NEXT VALUE FOR inside subqueries.
+            var connection = Database.GetDbConnection();
+            if (connection.State != ConnectionState.Open)
+            {
+                await Database.OpenConnectionAsync(cancellationToken);
+            }
+
+            foreach (var document in pending)
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = "SELECT NEXT VALUE FOR [DocumentRecordNumberSeq]";
+                var transaction = Database.CurrentTransaction?.GetDbTransaction();
+                if (transaction is not null)
+                {
+                    command.Transaction = transaction;
+                }
+
+                var result = await command.ExecuteScalarAsync(cancellationToken);
+                document.RecordNumber = Convert.ToInt64(result);
+            }
+
+            return;
+        }
+
+        var max = await Documents.AsNoTracking().MaxAsync(d => (long?)d.RecordNumber, cancellationToken) ?? 0L;
+        foreach (var document in pending)
+        {
+            max++;
+            document.RecordNumber = max;
+        }
     }
 }

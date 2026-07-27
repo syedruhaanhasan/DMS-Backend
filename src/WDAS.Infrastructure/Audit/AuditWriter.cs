@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -98,8 +99,7 @@ public class AuditWriter : IAuditWriter
             }
             catch (DbUpdateException ex) when (
                 attempt < MaxAttempts &&
-                ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } pg &&
-                pg.ConstraintName?.Contains("SequenceNumber", StringComparison.OrdinalIgnoreCase) == true)
+                IsSequenceUniqueConflict(ex))
             {
                 _logger.LogWarning(
                     "Audit sequence conflict on {Sequence} (attempt {Attempt}/{Max}). Retrying.",
@@ -109,6 +109,23 @@ public class AuditWriter : IAuditWriter
                 DetachAddedAuditEntries();
             }
         }
+    }
+
+    private static bool IsSequenceUniqueConflict(DbUpdateException ex)
+    {
+        if (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } pg)
+        {
+            return pg.ConstraintName?.Contains("SequenceNumber", StringComparison.OrdinalIgnoreCase) == true
+                || pg.MessageText.Contains("SequenceNumber", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (ex.InnerException is SqlException sql && sql.Number is 2627 or 2601)
+        {
+            return sql.Message.Contains("SequenceNumber", StringComparison.OrdinalIgnoreCase)
+                || sql.Message.Contains("IX_AuditLogEntries", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
     }
 
     private void DetachAddedAuditEntries()

@@ -1,20 +1,20 @@
 {
   "format": 1,
   "restore": {
-    "d:\\document management\\backend\\src\\WDAS.Domain\\WDAS.Domain.csproj": {}
+    "D:\\document management\\backend\\src\\WDAS.Domain\\WDAS.Domain.csproj": {}
   },
   "projects": {
-    "d:\\document management\\backend\\src\\WDAS.Domain\\WDAS.Domain.csproj": {
+    "D:\\document management\\backend\\src\\WDAS.Domain\\WDAS.Domain.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "d:\\document management\\backend\\src\\WDAS.Domain\\WDAS.Domain.csproj",
+        "projectUniqueName": "D:\\document management\\backend\\src\\WDAS.Domain\\WDAS.Domain.csproj",
         "projectName": "WDAS.Domain",
-        "projectPath": "d:\\document management\\backend\\src\\WDAS.Domain\\WDAS.Domain.csproj",
-        "packagesPath": "C:\\Users\\user\\.nuget\\packages",
-        "outputPath": "d:\\document management\\backend\\src\\WDAS.Domain\\obj\\",
+        "projectPath": "D:\\document management\\backend\\src\\WDAS.Domain\\WDAS.Domain.csproj",
+        "packagesPath": "C:\\Users\\user\\AppData\\Local\\Temp\\cursor-sandbox-cache\\f7e08e45b1ef667a269a9792ee40bfa1\\nuget",
+        "outputPath": "D:\\document management\\backend\\src\\WDAS.Domain\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [
-          "d:\\document management\\backend\\NuGet.Config",
+          "D:\\document management\\backend\\NuGet.Config",
           "C:\\Users\\user\\AppData\\Roaming\\NuGet\\NuGet.Config"
         ],
         "originalTargetFrameworks": [

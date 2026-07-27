@@ -8,6 +8,7 @@ public static class PermissionCatalog
         public const string Dashboard = "nav.dashboard";
         public const string DeptDashboard = "nav.dept_dashboard";
         public const string Inbox = "nav.inbox";
+        public const string ReviewInbox = "nav.review_inbox";
         public const string Documents = "nav.documents";
         public const string DocumentsNew = "nav.documents_new";
         public const string Repository = "nav.repository";
@@ -95,6 +96,7 @@ public static class PermissionCatalog
             (Nav.Dashboard, "Navigation", "Dashboard"),
             (Nav.DeptDashboard, "Navigation", "Department dashboard"),
             (Nav.Inbox, "Navigation", "Approval inbox"),
+            (Nav.ReviewInbox, "Navigation", "Reviewer inbox"),
             (Nav.Documents, "Navigation", "My documents"),
             (Nav.DocumentsNew, "Navigation", "New document"),
             (Nav.Repository, "Navigation", "Repository"),
@@ -244,13 +246,20 @@ public static class PermissionCatalog
         {
             set.Add(Nav.Documents);
             set.Add(Nav.DocumentsNew);
+            set.Add(Nav.ReviewInbox);
             set.Add(Nav.Dashboard);
         }
 
         if (set.Contains(Actions.DocumentsApprove))
         {
             set.Add(Nav.Inbox);
+            set.Add(Nav.ReviewInbox);
             set.Add(Nav.Dashboard);
+        }
+
+        if (set.Contains(Nav.Documents) || set.Contains(Nav.Inbox))
+        {
+            set.Add(Nav.ReviewInbox);
         }
 
         if (set.Contains(Actions.DelegationManage) || set.Contains(Config.DelegationMake) || set.Contains(Config.DelegationCheck))
@@ -259,9 +268,9 @@ public static class PermissionCatalog
             set.Add(Nav.Dashboard);
         }
 
-        if (set.Contains(Nav.DeptDashboard) || set.Contains(Nav.Inbox) || set.Contains(Nav.Documents) ||
-            set.Contains(Nav.DocumentsNew) || set.Contains(Nav.Repository) || set.Contains(Nav.Config) ||
-            set.Contains(Nav.Settings))
+        if (set.Contains(Nav.DeptDashboard) || set.Contains(Nav.Inbox) || set.Contains(Nav.ReviewInbox) ||
+            set.Contains(Nav.Documents) || set.Contains(Nav.DocumentsNew) || set.Contains(Nav.Repository) ||
+            set.Contains(Nav.Config) || set.Contains(Nav.Settings))
         {
             set.Add(Nav.Dashboard);
         }
@@ -287,17 +296,17 @@ public static class PermissionCatalog
         ]),
         RoleNames.DepartmentAdmin => ExpandImplied(
         [
-            Nav.Dashboard, Nav.DeptDashboard, Nav.Inbox, Nav.Repository, Nav.Reports, Nav.Settings,
+            Nav.Dashboard, Nav.DeptDashboard, Nav.Inbox, Nav.ReviewInbox, Nav.Repository, Nav.Reports, Nav.Settings,
             Actions.ReportsView, Actions.DelegationManage, Actions.DocumentsApprove,
         ]),
         RoleNames.MakerOwner => ExpandImplied(
         [
-            Nav.Dashboard, Nav.Documents, Nav.DocumentsNew, Nav.Repository, Nav.Settings,
+            Nav.Dashboard, Nav.Documents, Nav.DocumentsNew, Nav.ReviewInbox, Nav.Repository, Nav.Settings,
             Actions.DocumentsCreate, Actions.DocumentsFinalize, Actions.DocumentsCancel,
         ]),
         RoleNames.Approver => ExpandImplied(
         [
-            Nav.Dashboard, Nav.Inbox, Nav.Repository, Nav.Settings,
+            Nav.Dashboard, Nav.Inbox, Nav.ReviewInbox, Nav.Repository, Nav.Settings,
             Actions.DocumentsApprove, Actions.DelegationManage,
         ]),
         RoleNames.Auditor => ExpandImplied(

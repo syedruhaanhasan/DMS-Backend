@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("WDAS.UnitTests")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+9d309495ed17716b525fa222fba46666101caf2e")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+0d6e9e08bf1fb819e995a38bd7e4d7bb455f322d")]
 [assembly: System.Reflection.AssemblyProductAttribute("WDAS.UnitTests")]
 [assembly: System.Reflection.AssemblyTitleAttribute("WDAS.UnitTests")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

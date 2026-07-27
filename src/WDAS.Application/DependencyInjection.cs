@@ -23,6 +23,7 @@ public static class DependencyInjection
         services.AddScoped<IDocumentSearchIndexer, DocumentSearchIndexer>();
         services.AddScoped<ReportingService>();
         services.AddScoped<MobileService>();
+        services.AddScoped<MobileAppService>();
         services.AddScoped<UserPreferencesService>();
         services.AddScoped<NotificationService>();
         services.AddScoped<DocumentTypeService>();

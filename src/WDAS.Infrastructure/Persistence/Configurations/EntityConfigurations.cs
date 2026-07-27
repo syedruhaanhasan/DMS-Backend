@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using WDAS.Domain.Entities;
 using WDAS.Domain.Enums;
@@ -131,10 +132,7 @@ public class DocumentConfiguration : IEntityTypeConfiguration<Document>
     {
         builder.Property(d => d.Id).UseIdentityColumn();
         builder.Property(d => d.RecordNumber)
-            .ValueGeneratedOnAdd()
-            .UseIdentityColumn();
-        builder.Property(d => d.RecordNumber)
-            .Metadata.SetAfterSaveBehavior(Microsoft.EntityFrameworkCore.Metadata.PropertySaveBehavior.Ignore);
+            .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
 
         builder.HasIndex(d => d.RecordNumber).IsUnique();
         builder.HasIndex(d => d.SubmitIdempotencyKey);

@@ -1,9 +1,8 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Npgsql;
 using WDAS.Application;
 using WDAS.Application.Abstractions;
 using WDAS.Domain.Entities;
@@ -22,23 +21,88 @@ public static class DatabaseSeeder
         var configuration = scope.ServiceProvider.GetService<IConfiguration>();
         var passwordHasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
 
-        try
+        // EF migrations are disabled.
+        // SQL Server: dedicated bootstrap (handles empty + incomplete DBs).
+        // Other providers: EnsureCreated + ensure helpers.
+        if (db.Database.IsSqlServer())
         {
-            await db.Database.MigrateAsync();
+            SqlServerSchemaBootstrap.ValidateConfiguration(
+                configuration ?? throw new InvalidOperationException("Configuration is required for SQL Server bootstrap."));
+            await SqlServerSchemaBootstrap.EnsureAsync(db);
         }
-        catch (PostgresException ex) when (ex.SqlState is "42P07")
+        else
         {
-            // Dev DB may already contain tables while migration history is out of sync.
-        }
-        catch (Exception ex) when (!db.Database.IsNpgsql())
-        {
-            // Non-PostgreSQL providers (e.g. SQLite in tests) may fall back to EnsureCreated.
-            await db.Database.EnsureCreatedAsync();
-            _ = ex;
+            try
+            {
+                await db.Database.EnsureCreatedAsync();
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"EnsureCreated failed: {ex.Message}");
+            }
         }
 
-        // InMemory (integration tests): schema comes from EnsureCreated; skip relational DDL patches.
         if (db.Database.IsRelational())
+        {
+            await RunSchemaPatchesAsync(db);
+        }
+
+        await SecurityRolesBootstrap.EnsureSchemaAndSeedAsync(db);
+        await EnsureActiveWorkflowVersionsAsync(db);
+        await EnsureDocumentTypesAsync(db);
+        await EnsureUserTypesAsync(db);
+        await EnsureActiveDirectorySettingsAsync(db, configuration);
+
+        var environment = scope.ServiceProvider.GetRequiredService<IHostEnvironment>();
+        var isProduction = environment.IsProduction();
+
+        if (await db.Users.AnyAsync())
+        {
+            if (!isProduction)
+            {
+                await EnsureDevUsersAsync(db);
+            }
+
+            await EnsureLocalSuperAdminAsync(db, passwordHasher);
+            return;
+        }
+
+        if (isProduction)
+        {
+            // Production: empty schema + one department + Super Admin only (no demo users/docs).
+            await EnsureProductionMinimalAsync(db);
+            await EnsureLocalSuperAdminAsync(db, passwordHasher);
+            return;
+        }
+
+        await SeedFullDatasetAsync(db);
+        await EnsureLocalSuperAdminAsync(db, passwordHasher);
+    }
+
+    /// <summary>
+    /// Minimal production bootstrap so Super Admin can be created (needs a department).
+    /// </summary>
+    private static async Task EnsureProductionMinimalAsync(WdasDbContext db)
+    {
+        if (await db.Departments.AnyAsync())
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        db.Departments.Add(new Department
+        {
+            AdObjectId = "dept-it",
+            Name = "Information Technology",
+            Code = "IT",
+            CreatedAtUtc = now,
+        });
+        await db.SaveChangesAsync();
+    }
+
+    private static async Task RunSchemaPatchesAsync(WdasDbContext db)
+    {
+        try
         {
             await EnsureWorkflowVersionColumnsAsync(db);
             await EnsureDocumentRevisionColumnAsync(db);
@@ -51,23 +115,12 @@ public static class DatabaseSeeder
             await EnsureUserTypesTableAsync(db);
             await AddNullableIntColumnAsync(db, "Users", "UserTypeId");
             await AddNullableTimestampColumnAsync(db, "WorkflowSteps", "SeenByApproverAtUtc");
+            await EnsureDocumentRecordNumberSequenceAsync(db);
         }
-
-        await SecurityRolesBootstrap.EnsureSchemaAndSeedAsync(db);
-        await EnsureActiveWorkflowVersionsAsync(db);
-        await EnsureDocumentTypesAsync(db);
-        await EnsureUserTypesAsync(db);
-        await EnsureActiveDirectorySettingsAsync(db, configuration);
-
-        if (await db.Users.AnyAsync())
+        catch (Exception ex)
         {
-            await EnsureDevUsersAsync(db);
-            await EnsureLocalSuperAdminAsync(db, passwordHasher);
-            return;
+            Console.Error.WriteLine($"Schema ensure patches failed: {ex.Message}");
         }
-
-        await SeedFullDatasetAsync(db);
-        await EnsureLocalSuperAdminAsync(db, passwordHasher);
     }
 
     /// <summary>
@@ -408,29 +461,52 @@ public static class DatabaseSeeder
 
     private static async Task EnsureDocumentTypesTableAsync(WdasDbContext db)
     {
-        const string sql = """
-            CREATE TABLE IF NOT EXISTS "DocumentTypeDefinitions" (
-                "Id" integer GENERATED BY DEFAULT AS IDENTITY,
-                "Name" character varying(256) NOT NULL,
-                "Code" character varying(64) NOT NULL,
-                "Description" character varying(1000),
-                "Category" character varying(32) NOT NULL,
-                "IsActive" boolean NOT NULL,
-                "CreatedAtUtc" timestamp with time zone NOT NULL,
-                "UpdatedAtUtc" timestamp with time zone,
-                CONSTRAINT "PK_DocumentTypeDefinitions" PRIMARY KEY ("Id")
-            );
-            CREATE UNIQUE INDEX IF NOT EXISTS "IX_DocumentTypeDefinitions_Code"
-                ON "DocumentTypeDefinitions" ("Code");
-            """;
+        if (db.Database.IsSqlServer())
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                IF OBJECT_ID(N'[DocumentTypeDefinitions]', N'U') IS NULL
+                BEGIN
+                    CREATE TABLE [DocumentTypeDefinitions] (
+                        [Id] int NOT NULL IDENTITY,
+                        [Name] nvarchar(256) NOT NULL,
+                        [Code] nvarchar(64) NOT NULL,
+                        [Description] nvarchar(1000) NULL,
+                        [Category] nvarchar(32) NOT NULL,
+                        [IsActive] bit NOT NULL,
+                        [AmountRequired] bit NOT NULL CONSTRAINT [DF_DocumentTypeDefinitions_AmountRequired] DEFAULT CAST(0 AS bit),
+                        [CreatedAtUtc] datetime2 NOT NULL,
+                        [UpdatedAtUtc] datetime2 NULL,
+                        CONSTRAINT [PK_DocumentTypeDefinitions] PRIMARY KEY ([Id])
+                    );
+                    CREATE UNIQUE INDEX [IX_DocumentTypeDefinitions_Code]
+                        ON [DocumentTypeDefinitions] ([Code]);
+                END
+                """);
+            return;
+        }
+
+        if (db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE IF NOT EXISTS "DocumentTypeDefinitions" (
+                    "Id" integer GENERATED BY DEFAULT AS IDENTITY,
+                    "Name" character varying(256) NOT NULL,
+                    "Code" character varying(64) NOT NULL,
+                    "Description" character varying(1000),
+                    "Category" character varying(32) NOT NULL,
+                    "IsActive" boolean NOT NULL,
+                    "CreatedAtUtc" timestamp with time zone NOT NULL,
+                    "UpdatedAtUtc" timestamp with time zone,
+                    CONSTRAINT "PK_DocumentTypeDefinitions" PRIMARY KEY ("Id")
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS "IX_DocumentTypeDefinitions_Code"
+                    ON "DocumentTypeDefinitions" ("Code");
+                """);
+            return;
+        }
 
         try
         {
-            await db.Database.ExecuteSqlRawAsync(sql);
-        }
-        catch
-        {
-            // SQLite / alternate providers use compatible DDL without quoted identifiers.
             await db.Database.ExecuteSqlRawAsync("""
                 CREATE TABLE IF NOT EXISTS DocumentTypeDefinitions (
                     Id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -446,30 +522,53 @@ public static class DatabaseSeeder
                     ON DocumentTypeDefinitions (Code);
                 """);
         }
+        catch
+        {
+            /* table/index may already exist */
+        }
     }
 
     private static async Task EnsureActiveDirectorySettingsTableAsync(WdasDbContext db)
     {
-        const string sql = """
-            CREATE TABLE IF NOT EXISTS "ActiveDirectorySettings" (
-                "Id" integer GENERATED BY DEFAULT AS IDENTITY,
-                "Enabled" boolean NOT NULL,
-                "DomainName" character varying(256) NOT NULL,
-                "Port" integer NOT NULL,
-                "UseSsl" boolean NOT NULL,
-                "CreatedAtUtc" timestamp with time zone NOT NULL,
-                "UpdatedAtUtc" timestamp with time zone,
-                CONSTRAINT "PK_ActiveDirectorySettings" PRIMARY KEY ("Id")
-            );
-            """;
+        if (db.Database.IsSqlServer())
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                IF OBJECT_ID(N'[ActiveDirectorySettings]', N'U') IS NULL
+                BEGIN
+                    CREATE TABLE [ActiveDirectorySettings] (
+                        [Id] int NOT NULL IDENTITY,
+                        [Enabled] bit NOT NULL,
+                        [DomainName] nvarchar(256) NOT NULL,
+                        [Port] int NOT NULL,
+                        [UseSsl] bit NOT NULL,
+                        [CreatedAtUtc] datetime2 NOT NULL,
+                        [UpdatedAtUtc] datetime2 NULL,
+                        CONSTRAINT [PK_ActiveDirectorySettings] PRIMARY KEY ([Id])
+                    );
+                END
+                """);
+            return;
+        }
+
+        if (db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE IF NOT EXISTS "ActiveDirectorySettings" (
+                    "Id" integer GENERATED BY DEFAULT AS IDENTITY,
+                    "Enabled" boolean NOT NULL,
+                    "DomainName" character varying(256) NOT NULL,
+                    "Port" integer NOT NULL,
+                    "UseSsl" boolean NOT NULL,
+                    "CreatedAtUtc" timestamp with time zone NOT NULL,
+                    "UpdatedAtUtc" timestamp with time zone,
+                    CONSTRAINT "PK_ActiveDirectorySettings" PRIMARY KEY ("Id")
+                );
+                """);
+            return;
+        }
 
         try
         {
-            await db.Database.ExecuteSqlRawAsync(sql);
-        }
-        catch
-        {
-            // SQLite / alternate providers use compatible DDL without quoted identifiers.
             await db.Database.ExecuteSqlRawAsync("""
                 CREATE TABLE IF NOT EXISTS ActiveDirectorySettings (
                     Id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -481,6 +580,10 @@ public static class DatabaseSeeder
                     UpdatedAtUtc TEXT
                 );
                 """);
+        }
+        catch
+        {
+            /* table may already exist */
         }
     }
 
@@ -500,90 +603,130 @@ public static class DatabaseSeeder
 
     private static async Task AddNullableTextColumnAsync(WdasDbContext db, string table, string column)
     {
-        var pgSql = $"ALTER TABLE \"{table}\" ADD COLUMN IF NOT EXISTS \"{column}\" text;";
-        var sqliteSql = $"ALTER TABLE {table} ADD COLUMN {column} TEXT";
+        if (db.Database.IsSqlServer())
+        {
+            await db.Database.ExecuteSqlRawAsync($"""
+                IF OBJECT_ID(N'[{table}]', N'U') IS NOT NULL
+                   AND COL_LENGTH(N'{table}', N'{column}') IS NULL
+                    ALTER TABLE [{table}] ADD [{column}] nvarchar(max) NULL;
+                """);
+            return;
+        }
+
+        if (db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                $"ALTER TABLE \"{table}\" ADD COLUMN IF NOT EXISTS \"{column}\" text;");
+            return;
+        }
+
         try
         {
-            await db.Database.ExecuteSqlRawAsync(pgSql);
+            await db.Database.ExecuteSqlRawAsync($"ALTER TABLE {table} ADD COLUMN {column} TEXT");
         }
         catch
         {
-            try
-            {
-                await db.Database.ExecuteSqlRawAsync(sqliteSql);
-            }
-            catch
-            {
-                /* column may already exist */
-            }
+            /* column may already exist */
         }
     }
 
     private static async Task AddNullableIntColumnAsync(WdasDbContext db, string table, string column)
     {
-        // Column/table names are fixed literals from the caller (no user input).
-        var pgSql = $"ALTER TABLE \"{table}\" ADD COLUMN IF NOT EXISTS \"{column}\" integer;";
-        var sqliteSql = $"ALTER TABLE {table} ADD COLUMN {column} INTEGER";
+        if (db.Database.IsSqlServer())
+        {
+            await db.Database.ExecuteSqlRawAsync($"""
+                IF OBJECT_ID(N'[{table}]', N'U') IS NOT NULL
+                   AND COL_LENGTH(N'{table}', N'{column}') IS NULL
+                    ALTER TABLE [{table}] ADD [{column}] int NULL;
+                """);
+            return;
+        }
+
+        if (db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                $"ALTER TABLE \"{table}\" ADD COLUMN IF NOT EXISTS \"{column}\" integer;");
+            return;
+        }
+
         try
         {
-            await db.Database.ExecuteSqlRawAsync(pgSql);
+            await db.Database.ExecuteSqlRawAsync($"ALTER TABLE {table} ADD COLUMN {column} INTEGER");
         }
         catch
         {
-            try
-            {
-                await db.Database.ExecuteSqlRawAsync(sqliteSql);
-            }
-            catch
-            {
-                /* column may already exist */
-            }
+            /* column may already exist */
         }
     }
 
     private static async Task AddNullableTimestampColumnAsync(WdasDbContext db, string table, string column)
     {
-        // Column/table names are fixed literals from the caller (no user input).
-        var pgSql = $"ALTER TABLE \"{table}\" ADD COLUMN IF NOT EXISTS \"{column}\" timestamp with time zone;";
-        var sqliteSql = $"ALTER TABLE {table} ADD COLUMN {column} TEXT";
+        if (db.Database.IsSqlServer())
+        {
+            await db.Database.ExecuteSqlRawAsync($"""
+                IF OBJECT_ID(N'[{table}]', N'U') IS NOT NULL
+                   AND COL_LENGTH(N'{table}', N'{column}') IS NULL
+                    ALTER TABLE [{table}] ADD [{column}] datetime2 NULL;
+                """);
+            return;
+        }
+
+        if (db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                $"ALTER TABLE \"{table}\" ADD COLUMN IF NOT EXISTS \"{column}\" timestamp with time zone;");
+            return;
+        }
+
         try
         {
-            await db.Database.ExecuteSqlRawAsync(pgSql);
+            await db.Database.ExecuteSqlRawAsync($"ALTER TABLE {table} ADD COLUMN {column} TEXT");
         }
         catch
         {
-            try
-            {
-                await db.Database.ExecuteSqlRawAsync(sqliteSql);
-            }
-            catch
-            {
-                /* column may already exist */
-            }
+            /* column may already exist */
         }
     }
 
     private static async Task EnsureRevokedTokensTableAsync(WdasDbContext db)
     {
-        const string sql = """
-            CREATE TABLE IF NOT EXISTS "RevokedTokens" (
-                "Id" integer GENERATED BY DEFAULT AS IDENTITY,
-                "Jti" character varying(64) NOT NULL,
-                "ExpiresAtUtc" timestamp with time zone NOT NULL,
-                "CreatedAtUtc" timestamp with time zone NOT NULL,
-                "UpdatedAtUtc" timestamp with time zone,
-                CONSTRAINT "PK_RevokedTokens" PRIMARY KEY ("Id")
-            );
-            CREATE UNIQUE INDEX IF NOT EXISTS "IX_RevokedTokens_Jti" ON "RevokedTokens" ("Jti");
-            """;
+        if (db.Database.IsSqlServer())
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                IF OBJECT_ID(N'[RevokedTokens]', N'U') IS NULL
+                BEGIN
+                    CREATE TABLE [RevokedTokens] (
+                        [Id] int NOT NULL IDENTITY,
+                        [Jti] nvarchar(64) NOT NULL,
+                        [ExpiresAtUtc] datetime2 NOT NULL,
+                        [CreatedAtUtc] datetime2 NOT NULL,
+                        [UpdatedAtUtc] datetime2 NULL,
+                        CONSTRAINT [PK_RevokedTokens] PRIMARY KEY ([Id])
+                    );
+                    CREATE UNIQUE INDEX [IX_RevokedTokens_Jti] ON [RevokedTokens] ([Jti]);
+                END
+                """);
+            return;
+        }
+
+        if (db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE IF NOT EXISTS "RevokedTokens" (
+                    "Id" integer GENERATED BY DEFAULT AS IDENTITY,
+                    "Jti" character varying(64) NOT NULL,
+                    "ExpiresAtUtc" timestamp with time zone NOT NULL,
+                    "CreatedAtUtc" timestamp with time zone NOT NULL,
+                    "UpdatedAtUtc" timestamp with time zone,
+                    CONSTRAINT "PK_RevokedTokens" PRIMARY KEY ("Id")
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS "IX_RevokedTokens_Jti" ON "RevokedTokens" ("Jti");
+                """);
+            return;
+        }
 
         try
         {
-            await db.Database.ExecuteSqlRawAsync(sql);
-        }
-        catch
-        {
-            // SQLite / alternate providers use compatible DDL without quoted identifiers.
             await db.Database.ExecuteSqlRawAsync("""
                 CREATE TABLE IF NOT EXISTS RevokedTokens (
                     Id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -595,6 +738,10 @@ public static class DatabaseSeeder
                 """);
             await db.Database.ExecuteSqlRawAsync(
                 "CREATE UNIQUE INDEX IF NOT EXISTS IX_RevokedTokens_Jti ON RevokedTokens (Jti);");
+        }
+        catch
+        {
+            /* table/index may already exist */
         }
     }
 
@@ -629,7 +776,25 @@ public static class DatabaseSeeder
 
     private static async Task EnsureDocumentTypeColumnsAsync(WdasDbContext db)
     {
-        try
+        if (db.Database.IsSqlServer())
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                IF OBJECT_ID(N'[DocumentTypeDefinitions]', N'U') IS NOT NULL
+                   AND COL_LENGTH(N'DocumentTypeDefinitions', N'AmountRequired') IS NULL
+                    ALTER TABLE [DocumentTypeDefinitions]
+                    ADD [AmountRequired] bit NOT NULL CONSTRAINT [DF_DocumentTypeDefinitions_AmountRequired] DEFAULT CAST(0 AS bit);
+
+                IF OBJECT_ID(N'[DocumentTypeDefinitions]', N'U') IS NOT NULL
+                BEGIN
+                    UPDATE [DocumentTypeDefinitions]
+                    SET [AmountRequired] = CAST(1 AS bit)
+                    WHERE [Category] = N'financial' AND [AmountRequired] = CAST(0 AS bit);
+                END
+                """);
+            return;
+        }
+
+        if (db.Database.IsNpgsql())
         {
             await db.Database.ExecuteSqlRawAsync("""
                 ALTER TABLE "DocumentTypeDefinitions"
@@ -638,62 +803,106 @@ public static class DatabaseSeeder
                 SET "AmountRequired" = TRUE
                 WHERE "Category" = 'financial' AND "AmountRequired" = FALSE;
                 """);
+            return;
+        }
+
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE DocumentTypeDefinitions ADD COLUMN AmountRequired INTEGER NOT NULL DEFAULT 0");
         }
         catch
         {
-            try
-            {
-                await db.Database.ExecuteSqlRawAsync("ALTER TABLE DocumentTypeDefinitions ADD COLUMN AmountRequired INTEGER NOT NULL DEFAULT 0");
-            }
-            catch
-            {
-                /* column may already exist */
-            }
+            /* column may already exist */
         }
     }
 
     private static async Task EnsureWorkflowVersionColumnsAsync(WdasDbContext db)
     {
-        try
+        if (db.Database.IsSqlServer())
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                IF OBJECT_ID(N'[WorkflowVersions]', N'U') IS NOT NULL
+                   AND COL_LENGTH(N'WorkflowVersions', N'ApprovalSequence') IS NULL
+                    ALTER TABLE [WorkflowVersions]
+                    ADD [ApprovalSequence] int NOT NULL CONSTRAINT [DF_WorkflowVersions_ApprovalSequence] DEFAULT 0;
+                """);
+            return;
+        }
+
+        if (db.Database.IsNpgsql())
         {
             await db.Database.ExecuteSqlRawAsync("""
                 ALTER TABLE "WorkflowVersions"
                 ADD COLUMN IF NOT EXISTS "ApprovalSequence" integer NOT NULL DEFAULT 0;
                 """);
+            return;
+        }
+
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE WorkflowVersions ADD COLUMN ApprovalSequence INTEGER NOT NULL DEFAULT 0");
         }
         catch
         {
-            try
-            {
-                await db.Database.ExecuteSqlRawAsync("ALTER TABLE WorkflowVersions ADD COLUMN ApprovalSequence INTEGER NOT NULL DEFAULT 0");
-            }
-            catch
-            {
-                /* column may already exist */
-            }
+            /* column may already exist */
         }
     }
 
     private static async Task EnsureDocumentRevisionColumnAsync(WdasDbContext db)
     {
-        try
+        if (db.Database.IsSqlServer())
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                IF OBJECT_ID(N'[Documents]', N'U') IS NOT NULL
+                   AND COL_LENGTH(N'Documents', N'RevisionNumber') IS NULL
+                    ALTER TABLE [Documents]
+                    ADD [RevisionNumber] int NOT NULL CONSTRAINT [DF_Documents_RevisionNumber] DEFAULT 1;
+                """);
+            return;
+        }
+
+        if (db.Database.IsNpgsql())
         {
             await db.Database.ExecuteSqlRawAsync("""
                 ALTER TABLE "Documents"
                 ADD COLUMN IF NOT EXISTS "RevisionNumber" integer NOT NULL DEFAULT 1;
                 """);
+            return;
+        }
+
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE Documents ADD COLUMN RevisionNumber INTEGER NOT NULL DEFAULT 1");
         }
         catch
         {
-            try
-            {
-                await db.Database.ExecuteSqlRawAsync("ALTER TABLE Documents ADD COLUMN RevisionNumber INTEGER NOT NULL DEFAULT 1");
-            }
-            catch
-            {
-                /* column may already exist */
-            }
+            /* column may already exist */
         }
+    }
+
+    private static async Task EnsureDocumentRecordNumberSequenceAsync(WdasDbContext db)
+    {
+        if (!db.Database.IsSqlServer())
+        {
+            return;
+        }
+
+        await db.Database.ExecuteSqlRawAsync("""
+            IF OBJECT_ID(N'[Documents]', N'U') IS NOT NULL
+               AND OBJECT_ID(N'[DocumentRecordNumberSeq]', N'SO') IS NULL
+            BEGIN
+                DECLARE @start bigint =
+                    ISNULL((SELECT MAX([RecordNumber]) FROM [Documents]), 0) + 1;
+                DECLARE @sql nvarchar(max) =
+                    N'CREATE SEQUENCE [DocumentRecordNumberSeq] AS bigint START WITH '
+                    + CAST(@start AS nvarchar(30))
+                    + N' INCREMENT BY 1';
+                EXEC sp_executesql @sql;
+            END
+            """);
     }
 
     private static async Task EnsureDocumentTypesAsync(WdasDbContext db)
@@ -770,28 +979,48 @@ public static class DatabaseSeeder
 
     private static async Task EnsureUserTypesTableAsync(WdasDbContext db)
     {
-        const string sql = """
-            CREATE TABLE IF NOT EXISTS "UserTypes" (
-                "Id" integer GENERATED BY DEFAULT AS IDENTITY,
-                "Name" character varying(256) NOT NULL,
-                "Code" character varying(64) NOT NULL,
-                "Description" character varying(1000),
-                "IsActive" boolean NOT NULL,
-                "CreatedAtUtc" timestamp with time zone NOT NULL,
-                "UpdatedAtUtc" timestamp with time zone,
-                CONSTRAINT "PK_UserTypes" PRIMARY KEY ("Id")
-            );
-            CREATE UNIQUE INDEX IF NOT EXISTS "IX_UserTypes_Code"
-                ON "UserTypes" ("Code");
-            """;
+        if (db.Database.IsSqlServer())
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                IF OBJECT_ID(N'[UserTypes]', N'U') IS NULL
+                BEGIN
+                    CREATE TABLE [UserTypes] (
+                        [Id] int NOT NULL IDENTITY,
+                        [Name] nvarchar(256) NOT NULL,
+                        [Code] nvarchar(64) NOT NULL,
+                        [Description] nvarchar(1000) NULL,
+                        [IsActive] bit NOT NULL,
+                        [CreatedAtUtc] datetime2 NOT NULL,
+                        [UpdatedAtUtc] datetime2 NULL,
+                        CONSTRAINT [PK_UserTypes] PRIMARY KEY ([Id])
+                    );
+                    CREATE UNIQUE INDEX [IX_UserTypes_Code] ON [UserTypes] ([Code]);
+                END
+                """);
+            return;
+        }
+
+        if (db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE IF NOT EXISTS "UserTypes" (
+                    "Id" integer GENERATED BY DEFAULT AS IDENTITY,
+                    "Name" character varying(256) NOT NULL,
+                    "Code" character varying(64) NOT NULL,
+                    "Description" character varying(1000),
+                    "IsActive" boolean NOT NULL,
+                    "CreatedAtUtc" timestamp with time zone NOT NULL,
+                    "UpdatedAtUtc" timestamp with time zone,
+                    CONSTRAINT "PK_UserTypes" PRIMARY KEY ("Id")
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS "IX_UserTypes_Code"
+                    ON "UserTypes" ("Code");
+                """);
+            return;
+        }
 
         try
         {
-            await db.Database.ExecuteSqlRawAsync(sql);
-        }
-        catch
-        {
-            // SQLite / alternate providers use compatible DDL without quoted identifiers.
             await db.Database.ExecuteSqlRawAsync("""
                 CREATE TABLE IF NOT EXISTS UserTypes (
                     Id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -805,6 +1034,10 @@ public static class DatabaseSeeder
                 CREATE UNIQUE INDEX IF NOT EXISTS IX_UserTypes_Code
                     ON UserTypes (Code);
                 """);
+        }
+        catch
+        {
+            /* table/index may already exist */
         }
     }
 

@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("WDAS.Api")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+90fea9607fbfb069d0d9fabbad73a3cb86ec54f2")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+0d6e9e08bf1fb819e995a38bd7e4d7bb455f322d")]
 [assembly: System.Reflection.AssemblyProductAttribute("WDAS.Api")]
 [assembly: System.Reflection.AssemblyTitleAttribute("WDAS.Api")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

@@ -1534,3 +1534,4 @@ D:\document management\backend\tests\WDAS.IntegrationTests\obj\Debug\net10.0\ref
 D:\document management\backend\tests\WDAS.IntegrationTests\obj\Debug\net10.0\WDAS.IntegrationTests.pdb
 D:\document management\backend\tests\WDAS.IntegrationTests\obj\Debug\net10.0\WDAS.IntegrationTests.genruntimeconfig.cache
 D:\document management\backend\tests\WDAS.IntegrationTests\obj\Debug\net10.0\ref\WDAS.IntegrationTests.dll
+D:\document management\backend\tests\WDAS.IntegrationTests\bin\Debug\net10.0\appsettings.Production.json

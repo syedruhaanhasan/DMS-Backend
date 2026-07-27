@@ -10,7 +10,7 @@
         "projectUniqueName": "D:\\document management\\backend\\src\\WDAS.Application\\WDAS.Application.csproj",
         "projectName": "WDAS.Application",
         "projectPath": "D:\\document management\\backend\\src\\WDAS.Application\\WDAS.Application.csproj",
-        "packagesPath": "C:\\Users\\user\\AppData\\Local\\Temp\\cursor-sandbox-cache\\d8f037d1d54608b01ae5e48664aac70c\\nuget",
+        "packagesPath": "C:\\Users\\user\\AppData\\Local\\Temp\\cursor-sandbox-cache\\46e10ff015d2bddab09b44d43563435b\\nuget",
         "outputPath": "D:\\document management\\backend\\src\\WDAS.Application\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [
@@ -360,7 +360,7 @@
         "projectUniqueName": "D:\\document management\\backend\\src\\WDAS.Domain\\WDAS.Domain.csproj",
         "projectName": "WDAS.Domain",
         "projectPath": "D:\\document management\\backend\\src\\WDAS.Domain\\WDAS.Domain.csproj",
-        "packagesPath": "C:\\Users\\user\\AppData\\Local\\Temp\\cursor-sandbox-cache\\d8f037d1d54608b01ae5e48664aac70c\\nuget",
+        "packagesPath": "C:\\Users\\user\\AppData\\Local\\Temp\\cursor-sandbox-cache\\46e10ff015d2bddab09b44d43563435b\\nuget",
         "outputPath": "D:\\document management\\backend\\src\\WDAS.Domain\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [
@@ -696,7 +696,7 @@
         "projectUniqueName": "D:\\document management\\backend\\src\\WDAS.Infrastructure\\WDAS.Infrastructure.csproj",
         "projectName": "WDAS.Infrastructure",
         "projectPath": "D:\\document management\\backend\\src\\WDAS.Infrastructure\\WDAS.Infrastructure.csproj",
-        "packagesPath": "C:\\Users\\user\\AppData\\Local\\Temp\\cursor-sandbox-cache\\d8f037d1d54608b01ae5e48664aac70c\\nuget",
+        "packagesPath": "C:\\Users\\user\\AppData\\Local\\Temp\\cursor-sandbox-cache\\46e10ff015d2bddab09b44d43563435b\\nuget",
         "outputPath": "D:\\document management\\backend\\src\\WDAS.Infrastructure\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [
@@ -1083,7 +1083,7 @@
         "projectUniqueName": "D:\\document management\\backend\\tests\\WDAS.UnitTests\\WDAS.UnitTests.csproj",
         "projectName": "WDAS.UnitTests",
         "projectPath": "D:\\document management\\backend\\tests\\WDAS.UnitTests\\WDAS.UnitTests.csproj",
-        "packagesPath": "C:\\Users\\user\\AppData\\Local\\Temp\\cursor-sandbox-cache\\d8f037d1d54608b01ae5e48664aac70c\\nuget",
+        "packagesPath": "C:\\Users\\user\\AppData\\Local\\Temp\\cursor-sandbox-cache\\46e10ff015d2bddab09b44d43563435b\\nuget",
         "outputPath": "D:\\document management\\backend\\tests\\WDAS.UnitTests\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [

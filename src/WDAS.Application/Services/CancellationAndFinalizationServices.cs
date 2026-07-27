@@ -341,19 +341,11 @@ public class FinalizationService
     {
         var repository = await _db.RepositoryDocuments
             .Include(r => r.FinalizedBy)
+            .Include(r => r.SourceDocument)
             .FirstOrDefaultAsync(r => r.ArchiveDocumentId == archiveDocumentId, cancellationToken)
             ?? throw new DomainException("Repository document not found.");
 
-        if (!_currentUser.IsInRole(RoleNames.SuperAdmin) &&
-            !_currentUser.IsInRole(RoleNames.Auditor) &&
-            !_currentUser.IsInRole(RoleNames.DepartmentAdmin))
-        {
-            var source = await _db.Documents.FirstAsync(d => d.Id == repository.SourceDocumentId, cancellationToken);
-            if (source.OwnerUserId != _currentUser.UserId)
-            {
-                throw new DomainException("You are not authorized to view this repository record.");
-            }
-        }
+        await EnsureCanViewRepositoryAsync(repository, cancellationToken);
 
         return new RepositoryDocumentDto(
             IdParsing.ToApi(repository.Id),
@@ -418,9 +410,7 @@ public class FinalizationService
 
     private async Task EnsureCanViewRepositoryAsync(RepositoryDocument repository, CancellationToken cancellationToken)
     {
-        if (_currentUser.IsInRole(RoleNames.SuperAdmin) ||
-            _currentUser.IsInRole(RoleNames.Auditor) ||
-            _currentUser.IsInRole(RoleNames.DepartmentAdmin))
+        if (_currentUser.IsInRole(RoleNames.SuperAdmin) || _currentUser.IsInRole(RoleNames.Auditor))
         {
             return;
         }
@@ -428,10 +418,19 @@ public class FinalizationService
         var source = repository.SourceDocument
             ?? await _db.Documents.FirstAsync(d => d.Id == repository.SourceDocumentId, cancellationToken);
 
-        if (source.OwnerUserId != _currentUser.UserId)
+        if (source.OwnerUserId == _currentUser.UserId)
         {
-            throw new DomainException("You are not authorized to download this archive.");
+            return;
         }
+
+        if (_currentUser.IsInRole(RoleNames.DepartmentAdmin) &&
+            _currentUser.DepartmentId.HasValue &&
+            source.DepartmentId == _currentUser.DepartmentId.Value)
+        {
+            return;
+        }
+
+        throw new DomainException("You are not authorized to view this repository record.");
     }
 
     private async Task<string> GenerateArchiveIdAsync(int departmentId, CancellationToken cancellationToken)

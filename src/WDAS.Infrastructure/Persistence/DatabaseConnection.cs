@@ -27,12 +27,22 @@ public static class DatabaseConnection
         }
 
         return configuration.GetConnectionString("DefaultConnection")
+            ?? configuration.GetConnectionString("SqlServer")
             ?? configuration.GetConnectionString("PostgreSql")
-            ?? "Host=localhost;Port=5432;Database=DocumentManagementSystem;Username=postgres;Password=postgres;";
+            ?? "Server=localhost;Database=DocumentManagementSystem;Trusted_Connection=True;TrustServerCertificate=True;";
     }
 
-    public static DatabaseProviderKind ResolveProvider(IConfiguration configuration) =>
-        Detect(ResolveConnectionString(configuration));
+    public static DatabaseProviderKind ResolveProvider(IConfiguration configuration)
+    {
+        var configured = configuration.GetValue<string>("Database:Provider");
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            return ParseProviderKey(NormalizeProviderKey(configured))
+                ?? Detect(ResolveConnectionString(configuration));
+        }
+
+        return Detect(ResolveConnectionString(configuration));
+    }
 
     private static string NormalizeProviderKey(string provider) =>
         provider.Trim() switch
@@ -43,14 +53,27 @@ public static class DatabaseConnection
             _ => provider.Trim()
         };
 
+    private static DatabaseProviderKind? ParseProviderKey(string key) =>
+        key switch
+        {
+            "PostgreSql" => DatabaseProviderKind.PostgreSql,
+            "SqlServer" => DatabaseProviderKind.SqlServer,
+            "Sqlite" => DatabaseProviderKind.Sqlite,
+            _ => null
+        };
+
     public static DatabaseProviderKind Detect(string connectionString)
     {
         var cs = connectionString.Trim();
 
-        if (cs.Contains("Data Source=", StringComparison.OrdinalIgnoreCase) &&
-            !LooksLikePostgreSql(cs))
+        if (LooksLikeSqlite(cs))
         {
             return DatabaseProviderKind.Sqlite;
+        }
+
+        if (LooksLikeSqlServer(cs))
+        {
+            return DatabaseProviderKind.SqlServer;
         }
 
         if (LooksLikePostgreSql(cs))
@@ -61,9 +84,12 @@ public static class DatabaseConnection
         return DatabaseProviderKind.SqlServer;
     }
 
-    public static void ConfigureDbContext(DbContextOptionsBuilder options, string connectionString)
+    public static void ConfigureDbContext(
+        DbContextOptionsBuilder options,
+        string connectionString,
+        DatabaseProviderKind? provider = null)
     {
-        switch (Detect(connectionString))
+        switch (provider ?? Detect(connectionString))
         {
             case DatabaseProviderKind.Sqlite:
                 options.UseSqlite(connectionString);
@@ -81,8 +107,35 @@ public static class DatabaseConnection
         options.ConfigureWarnings(warnings => warnings.Ignore(RelationalEventId.PendingModelChangesWarning));
     }
 
+    private static bool LooksLikeSqlite(string connectionString)
+    {
+        var hasDataSource =
+            connectionString.Contains("Data Source=", StringComparison.OrdinalIgnoreCase) ||
+            connectionString.Contains("Filename=", StringComparison.OrdinalIgnoreCase);
+
+        if (!hasDataSource || LooksLikeSqlServer(connectionString))
+        {
+            return false;
+        }
+
+        return connectionString.Contains(":memory:", StringComparison.OrdinalIgnoreCase)
+            || connectionString.Contains(".db", StringComparison.OrdinalIgnoreCase)
+            || connectionString.Contains("Mode=", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool LooksLikeSqlServer(string connectionString) =>
+        connectionString.Contains("Initial Catalog=", StringComparison.OrdinalIgnoreCase)
+        || connectionString.Contains("Server=", StringComparison.OrdinalIgnoreCase)
+        || connectionString.Contains("Trusted_Connection=", StringComparison.OrdinalIgnoreCase)
+        || connectionString.Contains("TrustServerCertificate=", StringComparison.OrdinalIgnoreCase)
+        || connectionString.Contains("Integrated Security=", StringComparison.OrdinalIgnoreCase)
+        || (connectionString.Contains("Data Source=", StringComparison.OrdinalIgnoreCase)
+            && (connectionString.Contains("Database=", StringComparison.OrdinalIgnoreCase)
+                || connectionString.Contains("User Id=", StringComparison.OrdinalIgnoreCase)
+                || connectionString.Contains("User ID=", StringComparison.OrdinalIgnoreCase)));
+
     private static bool LooksLikePostgreSql(string connectionString) =>
-        connectionString.Contains("Port=5432", StringComparison.OrdinalIgnoreCase) ||
-        connectionString.Contains("Host=", StringComparison.OrdinalIgnoreCase) ||
-        connectionString.Contains("Username=", StringComparison.OrdinalIgnoreCase);
+        connectionString.Contains("Host=", StringComparison.OrdinalIgnoreCase)
+        || (connectionString.Contains("Port=5432", StringComparison.OrdinalIgnoreCase)
+            && connectionString.Contains("Username=", StringComparison.OrdinalIgnoreCase));
 }

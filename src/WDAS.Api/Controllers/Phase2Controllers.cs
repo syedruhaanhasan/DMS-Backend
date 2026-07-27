@@ -72,7 +72,7 @@ public class AttachmentPreviewController : ControllerBase
 
 [ApiController]
 [Route("api/repository")]
-[Authorize]
+[Authorize(Policy = "perm:nav.repository")]
 public class RepositoryController : ControllerBase
 {
     private readonly FinalizationService _finalizationService;

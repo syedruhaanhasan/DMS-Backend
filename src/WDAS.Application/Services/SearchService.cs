@@ -134,6 +134,25 @@ public partial class SearchService
         return query.Where(i => i.OwnerUserId == _currentUser.UserId);
     }
 
+    /// <summary>
+    /// History is personal by default. Department admins see their department's users; SuperAdmin/Auditor see all.
+    /// </summary>
+    private IQueryable<Document> ApplyRepositoryVisibilityScope(IQueryable<Document> query)
+    {
+        if (_currentUser.IsInRole(RoleNames.SuperAdmin) || _currentUser.IsInRole(RoleNames.Auditor))
+        {
+            return query;
+        }
+
+        if (_currentUser.IsInRole(RoleNames.DepartmentAdmin) && _currentUser.DepartmentId.HasValue)
+        {
+            var deptId = _currentUser.DepartmentId.Value;
+            return query.Where(d => d.DepartmentId == deptId || d.OwnerUserId == _currentUser.UserId);
+        }
+
+        return query.Where(d => d.OwnerUserId == _currentUser.UserId);
+    }
+
     private async Task<SearchResultDto> SearchRepositoryAsync(SearchRequest request, CancellationToken cancellationToken)
     {
         var query = _db.Documents
@@ -144,6 +163,8 @@ public partial class SearchService
                 d.Status == DocumentStatus.ReadyForFinalization ||
                 d.Status == DocumentStatus.Rejected ||
                 d.Status == DocumentStatus.Cancelled);
+
+        query = ApplyRepositoryVisibilityScope(query);
 
         if (!string.IsNullOrWhiteSpace(request.Query))
         {

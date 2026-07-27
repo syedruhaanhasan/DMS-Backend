@@ -52,11 +52,12 @@ public static class DependencyInjection
         }
 
         var connectionString = DatabaseConnection.ResolveConnectionString(configuration);
+        var provider = DatabaseConnection.ResolveProvider(configuration);
 
         if (!environment.IsEnvironment("Testing"))
         {
             services.AddDbContext<WdasDbContext>(options =>
-                DatabaseConnection.ConfigureDbContext(options, connectionString));
+                DatabaseConnection.ConfigureDbContext(options, connectionString, provider));
         }
 
         services.AddScoped<IApplicationDbContext>(sp => sp.GetRequiredService<WdasDbContext>());

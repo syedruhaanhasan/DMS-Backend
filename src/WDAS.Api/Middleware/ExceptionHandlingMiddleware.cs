@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
@@ -47,10 +48,11 @@ public class ExceptionHandlingMiddleware
             _logger.LogWarning(ex, "Domain validation failed.");
             await WriteErrorAsync(context, HttpStatusCode.BadRequest, ex.Message);
         }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: "23505" })
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
         {
             _logger.LogWarning(ex, "Unique constraint violation.");
-            var message = ex.InnerException.Message.Contains("IX_Workflows_DepartmentId_DocumentType_Name", StringComparison.Ordinal)
+            var detail = ex.InnerException?.Message ?? ex.Message;
+            var message = detail.Contains("IX_Workflows_DepartmentId_DocumentType_Name", StringComparison.Ordinal)
                 ? "A workflow with this name, document type, and department already exists."
                 : "A record with the same unique values already exists.";
             await WriteErrorAsync(context, HttpStatusCode.Conflict, message);
@@ -69,6 +71,10 @@ public class ExceptionHandlingMiddleware
             await WriteErrorAsync(context, HttpStatusCode.InternalServerError, message);
         }
     }
+
+    private static bool IsUniqueConstraintViolation(DbUpdateException ex) =>
+        ex.InnerException is PostgresException { SqlState: "23505" }
+        || ex.InnerException is SqlException { Number: 2627 or 2601 };
 
     private static async Task WriteErrorAsync(HttpContext context, HttpStatusCode statusCode, string message)
     {
