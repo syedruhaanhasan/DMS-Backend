@@ -47,8 +47,17 @@ logs/
 appsettings.Local.json
 appsettings.*.local.json
 secrets.json
+**/firebase-service-account.json
+!**/firebase-service-account.example.json
 *.pfx
 *.p12
+
+# Keep secrets helpers trackable
+!**/secrets/README.md
+!**/secrets/*.example.json
+secrets/*
+!secrets/README.md
+!secrets/*.example.json
 
 # OS
 .DS_Store

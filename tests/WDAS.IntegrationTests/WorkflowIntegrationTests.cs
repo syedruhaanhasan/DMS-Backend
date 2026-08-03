@@ -1,4 +1,4 @@
-﻿using System.Net.Http.Headers;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -112,7 +112,7 @@ public class WorkflowIntegrationTests : IClassFixture<WdasWebApplicationFactory>
 
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", approver2Token);
         var prematureApprove = await _client.PostAsJsonAsync($"/api/workflow-steps/{step2.Id}/approve", new WorkflowActionRequest("Too early"));
-        Assert.Equal(System.Net.HttpStatusCode.BadRequest, prematureApprove.StatusCode);
+        Assert.Equal(System.Net.HttptatusCode.BadRequest, prematureApprove.StatusCode);
 
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", approver1Token);
         var approve1 = await _client.PostAsJsonAsync($"/api/workflow-steps/{step1.Id}/approve", new WorkflowActionRequest("Looks good"));

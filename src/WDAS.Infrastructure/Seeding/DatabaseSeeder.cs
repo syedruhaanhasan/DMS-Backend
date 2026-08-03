@@ -112,6 +112,7 @@ public static class DatabaseSeeder
             await EnsureRevokedTokensTableAsync(db);
             await EnsureDocumentRecipientReviewerColumnsAsync(db);
             await EnsureDocumentCreatorReviewerUserIdsColumnAsync(db);
+            await EnsureDocumentDownloadAllowedUserIdsColumnAsync(db);
             await EnsureUserTypesTableAsync(db);
             await AddNullableIntColumnAsync(db, "Users", "UserTypeId");
             await AddNullableTimestampColumnAsync(db, "WorkflowSteps", "SeenByApproverAtUtc");
@@ -599,6 +600,11 @@ public static class DatabaseSeeder
     private static async Task EnsureDocumentCreatorReviewerUserIdsColumnAsync(WdasDbContext db)
     {
         await AddNullableTextColumnAsync(db, "Documents", "CreatorReviewerUserIdsJson");
+    }
+
+    private static async Task EnsureDocumentDownloadAllowedUserIdsColumnAsync(WdasDbContext db)
+    {
+        await AddNullableTextColumnAsync(db, "Documents", "DownloadAllowedUserIdsJson");
     }
 
     private static async Task AddNullableTextColumnAsync(WdasDbContext db, string table, string column)

@@ -7,6 +7,6 @@ RUN dotnet publish src/WDAS.Api/WDAS.Api.csproj -c Release -o /app/publish
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY --from=build /app/publish .
-ENV ASPNETCORE_URLS=http://+:5110
+ENV ASPNETCORE_URLS=https://+:5110
 EXPOSE 5110
 ENTRYPOINT ["dotnet", "WDAS.Api.dll"]

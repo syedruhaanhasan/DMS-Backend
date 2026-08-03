@@ -25,6 +25,8 @@ public class Document : Entity
     public string? AdHocApproverUserIdsJson { get; set; }
     /// <summary>Creator-selected reviewer user ids (JSON int array). Gates approval until review completes.</summary>
     public string? CreatorReviewerUserIdsJson { get; set; }
+    /// <summary>User ids allowed to download the document (JSON int array). Owner always allowed.</summary>
+    public string? DownloadAllowedUserIdsJson { get; set; }
     public string? CancellationReason { get; set; }
     public DateTime? CancelledAtUtc { get; set; }
     public string? ArchiveDocumentId { get; set; }

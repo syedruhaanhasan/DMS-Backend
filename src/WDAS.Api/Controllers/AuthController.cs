@@ -70,6 +70,19 @@ public class UsersController : ControllerBase
         return Ok(await _authService.GetUsersAsync(isActive, cancellationToken));
     }
 
+    /// <summary>
+    /// Active users for reviewer / approver / download-ACL dropdowns (web + mobile create flows).
+    /// </summary>
+    [HttpGet("reviewers")]
+    [Authorize]
+    public async Task<ActionResult<IReadOnlyList<UserSummaryDto>>> GetReviewers(
+        [FromQuery] string? query,
+        [FromQuery] bool excludeSelf = true,
+        CancellationToken cancellationToken = default)
+    {
+        return Ok(await _authService.GetReviewerOptionsAsync(query, excludeSelf, cancellationToken));
+    }
+
     [HttpPost]
     [Authorize(Policy = "perm:config.users.make")]
     public async Task<ActionResult<UserSummaryDto>> CreateUser([FromBody] CreateUserRequest request, CancellationToken cancellationToken)

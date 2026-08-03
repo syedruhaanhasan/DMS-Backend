@@ -24,7 +24,7 @@ public class AttachmentsController : ControllerBase
     }
 
     [HttpPost]
-    [RequestSizeLimit(20 * 1024 * 1024)]
+    [RequestSizeLimit(6 * 1024 * 1024)]
     public async Task<ActionResult<AttachmentDto>> Upload(
         int documentId,
         IFormFile file,

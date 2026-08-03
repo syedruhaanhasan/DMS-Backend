@@ -6,7 +6,7 @@ using WDAS.Domain.Exceptions;
 namespace WDAS.Application.Services;
 
 /// <summary>
-/// Mobile-app facade: login, dashboard, approval inbox, reviewer inbox, and history.
+/// Mobile-app facade: login, dashboard, approval/review inboxes, history, and picker helpers.
 /// Delegates to existing Auth / Dashboard / Workflow / Document / Search services.
 /// </summary>
 public class MobileAppService
@@ -16,6 +16,7 @@ public class MobileAppService
     private readonly WorkflowEngineService _workflowEngine;
     private readonly DocumentService _documentService;
     private readonly SearchService _searchService;
+    private readonly MobileService _mobileService;
     private readonly ICurrentUserService _currentUser;
     private readonly IApplicationDbContext _db;
 
@@ -25,6 +26,7 @@ public class MobileAppService
         WorkflowEngineService workflowEngine,
         DocumentService documentService,
         SearchService searchService,
+        MobileService mobileService,
         ICurrentUserService currentUser,
         IApplicationDbContext db)
     {
@@ -33,6 +35,7 @@ public class MobileAppService
         _workflowEngine = workflowEngine;
         _documentService = documentService;
         _searchService = searchService;
+        _mobileService = mobileService;
         _currentUser = currentUser;
         _db = db;
     }
@@ -42,6 +45,17 @@ public class MobileAppService
         var login = await _authService.LoginAsync(new LoginRequest(request.Username, request.Password), cancellationToken);
         var capabilities = BuildCapabilities(login.User);
         EnsureMobileAllowed(capabilities);
+
+        if (!string.IsNullOrWhiteSpace(request.DeviceToken))
+        {
+            var userId = IdParsing.ParseRequired(login.User.Id, "userId");
+            await _mobileService.RegisterDeviceForUserAsync(
+                userId,
+                new RegisterPushDeviceRequest(
+                    string.IsNullOrWhiteSpace(request.Platform) ? "android" : request.Platform,
+                    request.DeviceToken),
+                cancellationToken);
+        }
 
         return new MobileLoginResponse(
             login.AccessToken,
@@ -98,6 +112,11 @@ public class MobileAppService
 
     public async Task<DocumentDto> ApproveAsync(int stepId, MobileActionRequest request, CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(request.Comment))
+        {
+            throw new DomainException("A comment is required before approving.");
+        }
+
         return await _workflowEngine.ApproveAsync(
             stepId,
             new WorkflowActionRequest(request.Comment),
@@ -112,6 +131,19 @@ public class MobileAppService
         }
 
         return await _workflowEngine.RejectAsync(
+            stepId,
+            new WorkflowActionRequest(request.Comment),
+            cancellationToken);
+    }
+
+    public async Task<DocumentDto> ReturnAsync(int stepId, MobileActionRequest request, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.Comment))
+        {
+            throw new DomainException("A comment/reason is required when returning for correction.");
+        }
+
+        return await _workflowEngine.ReturnAsync(
             stepId,
             new WorkflowActionRequest(request.Comment),
             cancellationToken);
@@ -132,6 +164,34 @@ public class MobileAppService
             documentId,
             new CompleteReviewerReviewRequest(request.Comment),
             cancellationToken);
+    }
+
+    public async Task<DocumentDto> AddReviewerAsync(
+        int documentId,
+        string reviewerUserId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _documentService.AddReviewerAsync(
+            documentId,
+            new AddReviewerRequest(reviewerUserId),
+            cancellationToken);
+    }
+
+    /// <summary>Active users for reviewer / approver dropdowns (aligned with web create form).</summary>
+    public async Task<IReadOnlyList<MobileUserOptionDto>> GetReviewerOptionsAsync(
+        string? query = null,
+        bool excludeSelf = true,
+        CancellationToken cancellationToken = default)
+    {
+        var users = await _authService.GetReviewerOptionsAsync(query, excludeSelf, cancellationToken);
+        return users.Select(u => new MobileUserOptionDto(
+            u.Id,
+            u.DisplayName,
+            u.Email,
+            u.Title ?? string.Empty,
+            u.DepartmentId,
+            u.DepartmentName,
+            u.Roles.Select(r => r.Code).ToList())).ToList();
     }
 
     public async Task<MobileHistoryResultDto> GetHistoryAsync(
@@ -193,7 +253,6 @@ public class MobileAppService
                          || _currentUser.IsInRole(RoleNames.Approver)
                          || _currentUser.IsInRole(RoleNames.DepartmentAdmin)
                          || _currentUser.IsInRole(RoleNames.SuperAdmin);
-        // Any authenticated user may be assigned as a reviewer on a document.
         const bool canReview = true;
         var canViewHistory = _currentUser.HasPermission(PermissionCatalog.Nav.Repository)
                              || _currentUser.IsInRole(RoleNames.Approver)
@@ -201,8 +260,13 @@ public class MobileAppService
                              || _currentUser.IsInRole(RoleNames.DepartmentAdmin)
                              || _currentUser.IsInRole(RoleNames.Auditor)
                              || _currentUser.IsInRole(RoleNames.SuperAdmin);
+        var canCreate = _currentUser.HasPermission(PermissionCatalog.Actions.DocumentsCreate)
+                        || _currentUser.HasPermission(PermissionCatalog.Nav.DocumentsNew)
+                        || _currentUser.IsInRole(RoleNames.MakerOwner)
+                        || _currentUser.IsInRole(RoleNames.DepartmentAdmin)
+                        || _currentUser.IsInRole(RoleNames.SuperAdmin);
 
-        return new MobileCapabilitiesDto(canApprove, canReview, canViewHistory);
+        return new MobileCapabilitiesDto(canApprove, canReview, canViewHistory, canCreate);
     }
 
     private static MobileCapabilitiesDto BuildCapabilities(UserSummaryDto user)
@@ -221,15 +285,20 @@ public class MobileAppService
                              || roles.Contains(RoleNames.DepartmentAdmin)
                              || roles.Contains(RoleNames.Auditor)
                              || roles.Contains(RoleNames.SuperAdmin);
+        var canCreate = perms.Contains(PermissionCatalog.Actions.DocumentsCreate)
+                        || perms.Contains(PermissionCatalog.Nav.DocumentsNew)
+                        || roles.Contains(RoleNames.MakerOwner)
+                        || roles.Contains(RoleNames.DepartmentAdmin)
+                        || roles.Contains(RoleNames.SuperAdmin);
 
-        return new MobileCapabilitiesDto(canApprove, canReview, canViewHistory);
+        return new MobileCapabilitiesDto(canApprove, canReview, canViewHistory, canCreate);
     }
 
     private static void EnsureMobileAllowed(MobileCapabilitiesDto capabilities)
     {
-        if (!capabilities.CanApprove && !capabilities.CanReview)
+        if (!capabilities.CanApprove && !capabilities.CanReview && !capabilities.CanCreate)
         {
-            throw new DomainException("This account cannot use the mobile app. Only approvers and reviewers are supported.");
+            throw new DomainException("This account cannot use the mobile app.");
         }
     }
 

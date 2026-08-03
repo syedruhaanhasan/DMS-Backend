@@ -30,8 +30,8 @@ The server listens on:
 
 | Profile | URL |
 |---------|-----|
-| HTTP | http://localhost:5110 |
-| HTTPS | https://localhost:7067 |
+| https | https://localhost:5110 |
+| https | https://localhost:7067 |
 
 Use the **https** profile explicitly if you want TLS:
 
@@ -49,17 +49,17 @@ dotnet run --project src/WDAS.Api --launch-profile https
 
 | Check | URL / command |
 |-------|----------------|
-| Health | `GET http://localhost:5110/health` |
-| **Swagger UI** | **http://localhost:5110/swagger** (Development only) |
-| OpenAPI JSON | `GET http://localhost:5110/swagger/v1/swagger.json` |
+| Health | `GET https://localhost:5110/health` |
+| **Swagger UI** | **https://localhost:5110/swagger** (Development only) |
+| OpenAPI JSON | `GET https://localhost:5110/swagger/v1/swagger.json` |
 | Tests | `dotnet test WDAS.slnx` |
 
 ## Authentication
 
 All API endpoints except login require a JWT. Obtain a token:
 
-```http
-POST http://localhost:5110/api/auth/login
+```https
+POST https://localhost:5110/api/auth/login
 Content-Type: application/json
 
 {
@@ -70,13 +70,13 @@ Content-Type: application/json
 
 Use the returned `accessToken` as a Bearer token:
 
-```http
+```https
 Authorization: Bearer <accessToken>
 ```
 
 ### Using Swagger UI
 
-1. Open **http://localhost:5110/swagger**
+1. Open **https://localhost:5110/swagger**
 2. Call **POST /api/auth/login** with `maker.owner` / `Owner123!`
 3. Copy the `accessToken` value from the response
 4. Click **Authorize** (top right), paste the token (no `Bearer ` prefix needed), then **Authorize**
@@ -99,7 +99,7 @@ Authorization: Bearer <accessToken>
 2. **List workflows**: `GET /api/workflows` — pick **Purchase Request**.
 3. **Create & submit** a document:
 
-```http
+```https
 POST /api/documents
 Authorization: Bearer <owner-token>
 Content-Type: application/json
@@ -173,6 +173,16 @@ If `Database:Provider` is omitted, `ConnectionStrings:DefaultConnection` is stil
 
 Set `Identity:Provider` to `Ldap` and configure LDAP settings in `appsettings.json` (see Infrastructure LDAP provider).
 
+## Push notifications (FCM) — backend only
+
+Setup: [`docs/FCM.md`](docs/FCM.md)
+
+Drop the Firebase service-account JSON at:
+
+`src/WDAS.Api/secrets/firebase-service-account.json`
+
+Then restart the API. Mobile client integration is separate (any app can call `POST /api/mobile/v1/devices`).
+
 ## Useful commands
 
 ```powershell
@@ -197,7 +207,7 @@ dotnet ef database drop --project src/WDAS.Infrastructure --startup-project src/
 | Port already in use | Change ports in `src/WDAS.Api/Properties/launchSettings.json` or stop the other process. |
 | `401 Unauthorized` | Login again; ensure the `Authorization: Bearer` header is set. |
 | Empty workflows list | Delete the DB and restart so seed runs again, or call `POST /api/auth/sync` as `super.admin`. |
-| HTTPS certificate warning | Use the `http` profile or trust the dev certificate: `dotnet dev-certs https --trust` |
+| https certificate warning | Use the `https` profile or trust the dev certificate: `dotnet dev-certs https --trust` |
 
 ## API reference
 

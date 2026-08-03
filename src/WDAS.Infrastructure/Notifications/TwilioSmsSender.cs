@@ -13,11 +13,11 @@ public class TwilioSmsSender : ISmsSender
     private readonly ILogger<TwilioSmsSender> _logger;
     private readonly HttpClient _http;
 
-    public TwilioSmsSender(IOptions<SmsOptions> options, ILogger<TwilioSmsSender> logger, HttpClient http)
+    public TwilioSmsSender(IOptions<SmsOptions> options, ILogger<TwilioSmsSender> logger, HttpClient https)
     {
         _options = options.Value;
         _logger = logger;
-        _http = http;
+        _http = https;
     }
 
     public async Task SendAsync(string toPhoneOrEmail, string message, CancellationToken cancellationToken = default)

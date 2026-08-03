@@ -253,32 +253,62 @@ public class MobileService
     private readonly IApplicationDbContext _db;
     private readonly ICurrentUserService _currentUser;
     private readonly IClock _clock;
+    private readonly IPushNotificationSender _pushSender;
+    private readonly IPushInfrastructureStatus _pushStatus;
 
-    public MobileService(IApplicationDbContext db, ICurrentUserService currentUser, IClock clock)
+    public MobileService(
+        IApplicationDbContext db,
+        ICurrentUserService currentUser,
+        IClock clock,
+        IPushNotificationSender pushSender,
+        IPushInfrastructureStatus pushStatus)
     {
         _db = db;
         _currentUser = currentUser;
         _clock = clock;
+        _pushSender = pushSender;
+        _pushStatus = pushStatus;
     }
 
     public async Task RegisterDeviceAsync(RegisterPushDeviceRequest request, CancellationToken cancellationToken = default)
     {
+        await RegisterDeviceForUserAsync(_currentUser.UserId, request, cancellationToken);
+    }
+
+    public async Task RegisterDeviceForUserAsync(
+        int userId,
+        RegisterPushDeviceRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.DeviceToken))
+        {
+            throw new DomainException("Device token is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Platform))
+        {
+            throw new DomainException("Platform is required (android, ios, or expo).");
+        }
+
+        var token = request.DeviceToken.Trim();
+        var platform = request.Platform.Trim().ToLowerInvariant();
+
         var existing = await _db.PushDeviceRegistrations
-            .FirstOrDefaultAsync(d => d.UserId == _currentUser.UserId && d.DeviceToken == request.DeviceToken, cancellationToken);
+            .FirstOrDefaultAsync(d => d.UserId == userId && d.DeviceToken == token, cancellationToken);
 
         if (existing is not null)
         {
             existing.IsActive = true;
             existing.LastUsedAtUtc = _clock.UtcNow;
-            existing.Platform = request.Platform;
+            existing.Platform = platform;
         }
         else
         {
             _db.Add(new Domain.Entities.PushDeviceRegistration
             {
-                UserId = _currentUser.UserId,
-                Platform = request.Platform,
-                DeviceToken = request.DeviceToken,
+                UserId = userId,
+                Platform = platform,
+                DeviceToken = token,
                 RegisteredAtUtc = _clock.UtcNow,
                 LastUsedAtUtc = _clock.UtcNow
             });
@@ -288,6 +318,73 @@ public class MobileService
         {
             await unitOfWork.SaveChangesAsync(cancellationToken);
         }
+    }
+
+    public async Task UnregisterDeviceAsync(UnregisterPushDeviceRequest request, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.DeviceToken))
+        {
+            throw new DomainException("Device token is required.");
+        }
+
+        var token = request.DeviceToken.Trim();
+        var existing = await _db.PushDeviceRegistrations
+            .FirstOrDefaultAsync(d => d.UserId == _currentUser.UserId && d.DeviceToken == token, cancellationToken);
+
+        if (existing is null)
+        {
+            return;
+        }
+
+        existing.IsActive = false;
+        existing.LastUsedAtUtc = _clock.UtcNow;
+
+        if (_db is IUnitOfWork unitOfWork)
+        {
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+    }
+
+    public async Task<PushDeviceStatusDto> GetDeviceStatusAsync(CancellationToken cancellationToken = default)
+    {
+        var count = await _db.PushDeviceRegistrations
+            .CountAsync(d => d.UserId == _currentUser.UserId && d.IsActive, cancellationToken);
+
+        return new PushDeviceStatusDto(
+            _pushStatus.IsPushEnabled,
+            _pushStatus.IsFcmConfigured,
+            count);
+    }
+
+    public async Task<TestPushResultDto> SendTestPushAsync(CancellationToken cancellationToken = default)
+    {
+        if (!_pushStatus.IsPushEnabled)
+        {
+            return new TestPushResultDto(false, "Push is disabled on the server (Push:Enabled = false).");
+        }
+
+        if (!_pushStatus.IsFcmConfigured)
+        {
+            return new TestPushResultDto(
+                false,
+                "FCM is not configured. Place the Firebase service-account JSON and set Push:FcmCredentialsPath.");
+        }
+
+        var count = await _db.PushDeviceRegistrations
+            .CountAsync(d => d.UserId == _currentUser.UserId && d.IsActive, cancellationToken);
+
+        if (count == 0)
+        {
+            return new TestPushResultDto(false, "No active device tokens registered for this user.");
+        }
+
+        await _pushSender.SendAsync(
+            _currentUser.UserId,
+            "VeriFlow test",
+            "Push notifications are working.",
+            cancellationToken);
+
+        return new TestPushResultDto(true, $"Test push sent to {count} device(s).");
     }
 
     public async Task<StepUpChallengeDto> GetStepUpRequirementAsync(int documentId, CancellationToken cancellationToken = default)

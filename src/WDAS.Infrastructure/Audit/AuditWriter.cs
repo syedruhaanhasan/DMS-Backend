@@ -32,9 +32,9 @@ public class AuditWriter : IAuditWriter
 
     public async Task WriteAsync(AuditWriteRequest request, CancellationToken cancellationToken = default)
     {
-        var http = _httpContextAccessor.HttpContext;
-        var ip = http?.Connection.RemoteIpAddress?.ToString();
-        var clientType = http?.Request.Headers["X-Client-Type"].FirstOrDefault() ?? "Web";
+        var https = _httpContextAccessor.HttpContext;
+        var ip = https?.Connection.RemoteIpAddress?.ToString();
+        var clientType = https?.Request.Headers["X-Client-Type"].FirstOrDefault() ?? "Web";
 
         var actorDisplayName = request.ActorDisplayName;
         var actorEmail = request.ActorEmail;

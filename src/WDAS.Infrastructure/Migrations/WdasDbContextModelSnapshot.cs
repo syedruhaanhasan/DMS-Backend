@@ -389,6 +389,9 @@ namespace WDAS.Infrastructure.Migrations
                     b.Property<string>("CreatorReviewerUserIdsJson")
                         .HasColumnType("text");
 
+                    b.Property<string>("DownloadAllowedUserIdsJson")
+                        .HasColumnType("text");
+
                     b.Property<decimal?>("Amount")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");

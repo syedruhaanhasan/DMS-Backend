@@ -8,7 +8,7 @@ using WDAS.Application.Options;
 
 namespace WDAS.Infrastructure.Notifications;
 
-public class ExpoPushNotificationSender : IPushNotificationSender
+public class ExpoPushNotificationSender
 {
     private readonly IApplicationDbContext _db;
     private readonly PushOptions _options;
@@ -31,7 +31,6 @@ public class ExpoPushNotificationSender : IPushNotificationSender
     {
         if (!_options.Enabled)
         {
-            _logger.LogInformation("Push disabled — would send to {UserId}: {Title} - {Body}", userId, title, body);
             return;
         }
 
@@ -41,9 +40,10 @@ public class ExpoPushNotificationSender : IPushNotificationSender
             .Select(d => d.DeviceToken)
             .ToListAsync(cancellationToken);
 
+        tokens = tokens.Where(PushTokenClassifier.IsExpoToken).Distinct(StringComparer.Ordinal).ToList();
+
         if (tokens.Count == 0)
         {
-            _logger.LogDebug("No push devices registered for user {UserId}", userId);
             return;
         }
 
@@ -55,7 +55,7 @@ public class ExpoPushNotificationSender : IPushNotificationSender
             throw new InvalidOperationException($"Expo push failed: {response.StatusCode} {error}");
         }
 
-        _logger.LogInformation("Push sent to {Count} device(s) for user {UserId}: {Title}", tokens.Count, userId, title);
+        _logger.LogInformation("Expo push sent to {Count} device(s) for user {UserId}: {Title}", tokens.Count, userId, title);
     }
 
     private sealed record ExpoPushMessage(

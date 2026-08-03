@@ -79,7 +79,11 @@ public static class DependencyInjection
         services.AddHttpClient<TwilioSmsSender>();
         services.AddScoped<ISmsSender, TwilioSmsSender>();
         services.AddHttpClient("ExpoPush");
-        services.AddScoped<IPushNotificationSender, ExpoPushNotificationSender>();
+        services.AddScoped<ExpoPushNotificationSender>();
+        services.AddScoped<FcmPushNotificationSender>();
+        services.AddScoped<IPushNotificationSender, CompositePushNotificationSender>();
+        services.AddSingleton<IPushInfrastructureStatus, PushInfrastructureStatus>();
+        services.AddHostedService<FirebaseAppInitializer>();
         services.AddScoped<IAuditWriter, AuditWriter>();
 
         services.AddSingleton<IAuthorizationHandler, SuperAdminAuthorizationHandler>();

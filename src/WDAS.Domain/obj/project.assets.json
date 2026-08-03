@@ -8,7 +8,7 @@
     "net10.0": []
   },
   "packageFolders": {
-    "C:\\Users\\user\\AppData\\Local\\Temp\\cursor-sandbox-cache\\f7e08e45b1ef667a269a9792ee40bfa1\\nuget": {}
+    "C:\\Users\\user\\AppData\\Local\\Temp\\cursor-sandbox-cache\\b858c025c3c1f912a80f43fac4a4a6f9\\nuget": {}
   },
   "project": {
     "version": "1.0.0",
@@ -16,7 +16,7 @@
       "projectUniqueName": "D:\\document management\\backend\\src\\WDAS.Domain\\WDAS.Domain.csproj",
       "projectName": "WDAS.Domain",
       "projectPath": "D:\\document management\\backend\\src\\WDAS.Domain\\WDAS.Domain.csproj",
-      "packagesPath": "C:\\Users\\user\\AppData\\Local\\Temp\\cursor-sandbox-cache\\f7e08e45b1ef667a269a9792ee40bfa1\\nuget",
+      "packagesPath": "C:\\Users\\user\\AppData\\Local\\Temp\\cursor-sandbox-cache\\b858c025c3c1f912a80f43fac4a4a6f9\\nuget",
       "outputPath": "D:\\document management\\backend\\src\\WDAS.Domain\\obj\\",
       "projectStyle": "PackageReference",
       "configFilePaths": [

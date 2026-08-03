@@ -4,7 +4,7 @@ public class AttachmentOptions
 {
     public const string SectionName = "Attachments";
 
-    public long MaxFileSizeBytes { get; set; } = 10 * 1024 * 1024;
+    public long MaxFileSizeBytes { get; set; } = 5 * 1024 * 1024;
     public string[] AllowedExtensions { get; set; } = [".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".jpg", ".jpeg", ".png"];
     public string StorageRoot { get; set; } = "uploads";
     public bool VirusScanEnabled { get; set; }
@@ -19,5 +19,5 @@ public class ExternalApproverOptions
 
     public int LinkExpiryHours { get; set; } = 72;
     public int OtpExpiryMinutes { get; set; } = 10;
-    public string AppBaseUrl { get; set; } = "http://localhost:8080";
+    public string AppBaseUrl { get; set; } = "https://localhost:8080";
 }

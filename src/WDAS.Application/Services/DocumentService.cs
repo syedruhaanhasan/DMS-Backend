@@ -76,6 +76,7 @@ public class DocumentService
                 ? null
                 : JsonSerializer.Serialize(adHocIds),
             CreatorReviewerUserIdsJson = SerializeCreatorReviewerIds(request.Recipients),
+            DownloadAllowedUserIdsJson = SerializeDownloadAllowedIds(request.DownloadAllowedUserIds),
             CreatedAtUtc = now
         };
 
@@ -156,6 +157,11 @@ public class DocumentService
             document.AdHocApproverUserIdsJson = adHocIds.Count == 0
                 ? null
                 : JsonSerializer.Serialize(adHocIds);
+        }
+
+        if (request.DownloadAllowedUserIds is not null)
+        {
+            document.DownloadAllowedUserIdsJson = SerializeDownloadAllowedIds(request.DownloadAllowedUserIds);
         }
 
         document.UpdatedAtUtc = _clock.UtcNow;
@@ -533,7 +539,7 @@ public class DocumentService
         FinalizeSubmissionSideEffectsAsync(documentId, cancellationToken);
 
     /// <summary>
-    /// Search index + notifications must not block the submit HTTP response.
+    /// Search index + notifications must not block the submit https response.
     /// Email/SMTP failures (e.g. Mailpit down) previously stalled "Submit for approval".
     /// </summary>
     private async Task FinalizeSubmissionSideEffectsAsync(int documentId, CancellationToken cancellationToken)
@@ -898,13 +904,21 @@ public class DocumentService
             return;
         }
 
+        if (_currentUser.IsInRole(RoleNames.DepartmentAdmin) &&
+            _currentUser.DepartmentId.HasValue &&
+            (document.DepartmentId == _currentUser.DepartmentId.Value ||
+             (document.Owner != null && document.Owner.DepartmentId == _currentUser.DepartmentId.Value)))
+        {
+            return;
+        }
+
         var visibleStep = document.Status == DocumentStatus.InApproval &&
             document.WorkflowSteps
                 .Where(s => s.Status == WorkflowStepStatus.Active)
                 .Any(s => s.ApproverUserId == _currentUser.UserId);
 
-        var priorCompleted = document.WorkflowSteps
-            .Where(s => s.Status == WorkflowStepStatus.Approved)
+        // Any prior action (approve/reject/return/comment/reassign) grants history access.
+        var priorAction = document.WorkflowSteps
             .Any(s => s.Actions.Any(a => a.ActorUserId == _currentUser.UserId));
 
         // Reviewers (informational recipients) may view the document they were added to,
@@ -921,7 +935,7 @@ public class DocumentService
                 r.ReviewerUserId != null &&
                 r.ReviewedAtUtc == null));
 
-        if (visibleStep || priorCompleted || isReviewer || isApproverWaitingForReviewer)
+        if (visibleStep || priorAction || isReviewer || isApproverWaitingForReviewer)
         {
             return;
         }
@@ -985,6 +999,23 @@ public class DocumentService
         return ids.Count == 0 ? null : JsonSerializer.Serialize(ids);
     }
 
+    private static string? SerializeDownloadAllowedIds(IReadOnlyCollection<string>? values)
+    {
+        if (values is null)
+        {
+            return null;
+        }
+
+        var ids = values
+            .Select(IdParsing.ParseOptional)
+            .Where(id => id != null)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToList();
+
+        return ids.Count == 0 ? null : JsonSerializer.Serialize(ids);
+    }
+
     private static List<int> ParseCreatorReviewerIds(string? json)
     {
         if (string.IsNullOrWhiteSpace(json))
@@ -1034,6 +1065,7 @@ public class DocumentService
             document.FinalizedAtUtc,
             document.CancellationReason,
             ParseAdHocIds(document.AdHocApproverUserIdsJson)?.Select(IdParsing.ToApi).ToList(),
+            ParseAdHocIds(document.DownloadAllowedUserIdsJson)?.Select(IdParsing.ToApi).ToList(),
             document.Recipients.Select(r => new DocumentRecipientDto(
                 IdParsing.ToApi(r.Id),
                 r.RecipientName,

@@ -51,7 +51,18 @@ public record SearchResultItemDto(
     string Status,
     decimal? Amount,
     DateTime? SubmittedAtUtc,
-    string Snippet);
+    string Snippet,
+    /// <summary>Workflow actions visible to the current user (own actions, or department actions for DeptAdmin).</summary>
+    IReadOnlyList<HistoryActionItemDto>? Actions = null);
+
+/// <summary>One workflow action shown on History / repository rows.</summary>
+public record HistoryActionItemDto(
+    string ActionType,
+    string ActorUserId,
+    string ActorDisplayName,
+    string? Comment,
+    DateTime ActionAtUtc,
+    string? StepApproverUserId = null);
 
 public record SearchResultDto(
     int TotalCount,
@@ -89,6 +100,15 @@ public record SuccessMetricsDto(
     int DocumentsSubmittedLast30Days);
 
 public record RegisterPushDeviceRequest(string Platform, string DeviceToken);
+
+public record UnregisterPushDeviceRequest(string DeviceToken);
+
+public record PushDeviceStatusDto(
+    bool PushEnabled,
+    bool FcmConfigured,
+    int ActiveDeviceCount);
+
+public record TestPushResultDto(bool Sent, string Message);
 
 public record OfflineWorkflowActionRequest(
     string? Comment,

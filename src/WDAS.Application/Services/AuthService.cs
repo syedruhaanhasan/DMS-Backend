@@ -136,6 +136,11 @@ public class AuthService
             throw new DomainException("Username is required.");
         }
 
+        if (username.Any(char.IsWhiteSpace))
+        {
+            throw new DomainException("Username cannot contain spaces.");
+        }
+
         var isLocalAccount = request.AccountType == UserAccountType.Local;
         if (isLocalAccount)
         {
@@ -282,6 +287,11 @@ public class AuthService
         if (string.IsNullOrWhiteSpace(username))
         {
             throw new DomainException("Username is required.");
+        }
+
+        if (username.Any(char.IsWhiteSpace))
+        {
+            throw new DomainException("Username cannot contain spaces.");
         }
 
         if (string.IsNullOrWhiteSpace(request.DisplayName))
@@ -704,6 +714,44 @@ public class AuthService
 
         var users = await query
             .OrderBy(u => u.DisplayName)
+            .ToListAsync(cancellationToken);
+
+        return users.Select(u => MapUser(u, includePermissions: false)).ToList();
+    }
+
+    /// <summary>
+    /// Active users for reviewer / download ACL dropdowns (same source as web create form).
+    /// Optional <paramref name="query"/> filters by name/email/UPN.
+    /// </summary>
+    public async Task<IReadOnlyList<UserSummaryDto>> GetReviewerOptionsAsync(
+        string? query = null,
+        bool excludeSelf = true,
+        CancellationToken cancellationToken = default)
+    {
+        var usersQuery = _db.Users
+            .AsNoTracking()
+            .Include(u => u.Department)
+            .Include(u => u.UserType)
+            .Include(u => u.RoleMappings).ThenInclude(m => m.Role)
+            .Where(u => !u.IsDisabledInApp && u.IsEnabledInAd);
+
+        if (excludeSelf && _currentUser.UserId > 0)
+        {
+            usersQuery = usersQuery.Where(u => u.Id != _currentUser.UserId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            var q = query.Trim().ToLowerInvariant();
+            usersQuery = usersQuery.Where(u =>
+                u.DisplayName.ToLower().Contains(q) ||
+                u.Email.ToLower().Contains(q) ||
+                u.UserPrincipalName.ToLower().Contains(q));
+        }
+
+        var users = await usersQuery
+            .OrderBy(u => u.DisplayName)
+            .Take(200)
             .ToListAsync(cancellationToken);
 
         return users.Select(u => MapUser(u, includePermissions: false)).ToList();

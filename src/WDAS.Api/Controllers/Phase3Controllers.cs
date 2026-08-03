@@ -118,6 +118,13 @@ public class MobileController : ControllerBase
         return NoContent();
     }
 
+    [HttpDelete("devices")]
+    public async Task<IActionResult> UnregisterDevice([FromBody] UnregisterPushDeviceRequest request, CancellationToken cancellationToken)
+    {
+        await _mobileService.UnregisterDeviceAsync(request, cancellationToken);
+        return NoContent();
+    }
+
     [HttpGet("documents/{documentId:int}/step-up")]
     public async Task<ActionResult<StepUpChallengeDto>> GetStepUpRequirement(int documentId, CancellationToken cancellationToken)
     {

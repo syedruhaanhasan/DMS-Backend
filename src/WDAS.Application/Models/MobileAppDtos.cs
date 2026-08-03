@@ -2,7 +2,13 @@ namespace WDAS.Application.Models;
 
 /// <summary>Lean DTOs for the VeriFlow mobile app (Approval Inbox, Reviewer Inbox, History).</summary>
 
-public record MobileLoginRequest(string Username, string Password);
+public record MobileLoginRequest(
+    string Username,
+    string Password,
+    /// <summary>Optional FCM (or Expo) device token — registered on successful login.</summary>
+    string? DeviceToken = null,
+    /// <summary>Optional platform: android, ios, or expo. Defaults to android when a token is sent.</summary>
+    string? Platform = null);
 
 public record MobileLoginResponse(
     string AccessToken,
@@ -22,7 +28,18 @@ public record MobileUserDto(
 public record MobileCapabilitiesDto(
     bool CanApprove,
     bool CanReview,
-    bool CanViewHistory);
+    bool CanViewHistory,
+    bool CanCreate = false);
+
+/// <summary>Lean option for mobile reviewer / approver dropdown pickers.</summary>
+public record MobileUserOptionDto(
+    string Id,
+    string DisplayName,
+    string Email,
+    string Title,
+    string DepartmentId,
+    string DepartmentName,
+    IReadOnlyCollection<string> Roles);
 
 public record MobileDashboardDto(
     MobileUserDto User,

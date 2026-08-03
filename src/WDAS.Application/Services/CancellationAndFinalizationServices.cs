@@ -134,6 +134,7 @@ public class CancellationService
             document.FinalizedAtUtc,
             document.CancellationReason,
             ParseAdHocIds(document.AdHocApproverUserIdsJson)?.Select(IdParsing.ToApi).ToList(),
+            ParseAdHocIds(document.DownloadAllowedUserIdsJson)?.Select(IdParsing.ToApi).ToList(),
             document.Recipients.Select(r => new DocumentRecipientDto(
                 IdParsing.ToApi(r.Id),
                 r.RecipientName,
@@ -430,7 +431,26 @@ public class FinalizationService
             return;
         }
 
+        if (_currentUser.UserId is int uid)
+        {
+            var allowed = ParseAdHocIds(source.DownloadAllowedUserIdsJson);
+            if (allowed is not null && allowed.Contains(uid))
+            {
+                return;
+            }
+        }
+
         throw new DomainException("You are not authorized to view this repository record.");
+    }
+
+    private static List<int>? ParseAdHocIds(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        return System.Text.Json.JsonSerializer.Deserialize<List<int>>(json);
     }
 
     private async Task<string> GenerateArchiveIdAsync(int departmentId, CancellationToken cancellationToken)

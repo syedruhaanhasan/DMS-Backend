@@ -125,17 +125,27 @@ public partial class SearchService
             return query;
         }
 
+        var me = _currentUser.UserId;
+
         if (_currentUser.IsInRole(RoleNames.DepartmentAdmin) && _currentUser.DepartmentId.HasValue)
         {
             var deptId = _currentUser.DepartmentId.Value;
-            return query.Where(i => i.DepartmentId == deptId || i.OwnerUserId == _currentUser.UserId);
+            var deptUserIds = _db.Users.Where(u => u.DepartmentId == deptId).Select(u => u.Id);
+            var deptDocIds = DocumentIdsForUsers(deptUserIds);
+            return query.Where(i =>
+                i.DepartmentId == deptId ||
+                i.OwnerUserId == me ||
+                deptUserIds.Contains(i.OwnerUserId) ||
+                deptDocIds.Contains(i.DocumentId));
         }
 
-        return query.Where(i => i.OwnerUserId == _currentUser.UserId);
+        var myDocIds = DocumentIdsForUser(me);
+        return query.Where(i => i.OwnerUserId == me || myDocIds.Contains(i.DocumentId));
     }
 
     /// <summary>
-    /// History is personal by default. Department admins see their department's users; SuperAdmin/Auditor see all.
+    /// History is personal by default (owned + acted/reviewed).
+    /// Department admins see every document owned or acted on by users in their department.
     /// </summary>
     private IQueryable<Document> ApplyRepositoryVisibilityScope(IQueryable<Document> query)
     {
@@ -144,25 +154,49 @@ public partial class SearchService
             return query;
         }
 
+        var me = _currentUser.UserId;
+
         if (_currentUser.IsInRole(RoleNames.DepartmentAdmin) && _currentUser.DepartmentId.HasValue)
         {
             var deptId = _currentUser.DepartmentId.Value;
-            return query.Where(d => d.DepartmentId == deptId || d.OwnerUserId == _currentUser.UserId);
+            var deptUserIds = _db.Users.Where(u => u.DepartmentId == deptId).Select(u => u.Id);
+            return query.Where(d =>
+                d.DepartmentId == deptId ||
+                d.OwnerUserId == me ||
+                deptUserIds.Contains(d.OwnerUserId) ||
+                d.WorkflowSteps.Any(s =>
+                    (s.ApproverUserId != null && deptUserIds.Contains(s.ApproverUserId.Value)) ||
+                    s.Actions.Any(a => deptUserIds.Contains(a.ActorUserId))) ||
+                d.Recipients.Any(r =>
+                    r.ReviewerUserId != null && deptUserIds.Contains(r.ReviewerUserId.Value)));
         }
 
-        return query.Where(d => d.OwnerUserId == _currentUser.UserId);
+        return query.Where(d =>
+            d.OwnerUserId == me ||
+            d.WorkflowSteps.Any(s =>
+                s.ApproverUserId == me ||
+                s.Actions.Any(a => a.ActorUserId == me)) ||
+            d.Recipients.Any(r => r.ReviewerUserId == me));
     }
+
+    private IQueryable<int> DocumentIdsForUser(int userId) =>
+        _db.WorkflowStepActions.Where(a => a.ActorUserId == userId).Select(a => a.WorkflowStep.DocumentId)
+            .Union(_db.WorkflowSteps.Where(s => s.ApproverUserId == userId).Select(s => s.DocumentId))
+            .Union(_db.DocumentRecipients.Where(r => r.ReviewerUserId == userId).Select(r => r.DocumentId));
+
+    private IQueryable<int> DocumentIdsForUsers(IQueryable<int> userIds) =>
+        _db.WorkflowStepActions.Where(a => userIds.Contains(a.ActorUserId)).Select(a => a.WorkflowStep.DocumentId)
+            .Union(_db.WorkflowSteps.Where(s => s.ApproverUserId != null && userIds.Contains(s.ApproverUserId.Value)).Select(s => s.DocumentId))
+            .Union(_db.DocumentRecipients.Where(r => r.ReviewerUserId != null && userIds.Contains(r.ReviewerUserId.Value)).Select(r => r.DocumentId));
 
     private async Task<SearchResultDto> SearchRepositoryAsync(SearchRequest request, CancellationToken cancellationToken)
     {
+        // History includes terminal docs plus in-flight docs the user (or department) participated in.
         var query = _db.Documents
             .AsNoTracking()
             .Include(d => d.Owner)
-            .Where(d =>
-                d.Status == DocumentStatus.Finalized ||
-                d.Status == DocumentStatus.ReadyForFinalization ||
-                d.Status == DocumentStatus.Rejected ||
-                d.Status == DocumentStatus.Cancelled);
+            .Include(d => d.WorkflowSteps).ThenInclude(s => s.Actions).ThenInclude(a => a.Actor)
+            .Where(d => d.Status != DocumentStatus.Draft);
 
         query = ApplyRepositoryVisibilityScope(query);
 
@@ -227,10 +261,11 @@ public partial class SearchService
         var items = await query
             .OrderByDescending(d => d.SubmittedAtUtc ?? d.UpdatedAtUtc ?? d.CreatedAtUtc)
             .Skip(request.Skip)
-            .Take(Math.Min(request.Take, 100))
+            .Take(Math.Min(request.Take, 200))
             .ToListAsync(cancellationToken);
 
         var total = items.Count < request.Take ? request.Skip + items.Count : -1;
+        var actionFilter = BuildHistoryActionFilter();
 
         await _auditWriter.WriteAsync(new(
             Domain.Enums.AuditEventType.Search,
@@ -250,7 +285,44 @@ public partial class SearchService
                 d.Status.ToString(),
                 d.Amount,
                 d.SubmittedAtUtc,
-                d.Subject)).ToList());
+                d.Subject,
+                MapHistoryActions(d, actionFilter))).ToList());
+    }
+
+    private Func<WorkflowStepAction, bool> BuildHistoryActionFilter()
+    {
+        if (_currentUser.IsInRole(RoleNames.SuperAdmin) || _currentUser.IsInRole(RoleNames.Auditor))
+        {
+            return _ => true;
+        }
+
+        if (_currentUser.IsInRole(RoleNames.DepartmentAdmin) && _currentUser.DepartmentId.HasValue)
+        {
+            var deptId = _currentUser.DepartmentId.Value;
+            return a => a.ActorUserId == _currentUser.UserId ||
+                        (a.Actor != null && a.Actor.DepartmentId == deptId);
+        }
+
+        var me = _currentUser.UserId;
+        return a => a.ActorUserId == me;
+    }
+
+    private static IReadOnlyList<HistoryActionItemDto> MapHistoryActions(
+        Document document,
+        Func<WorkflowStepAction, bool> includeAction)
+    {
+        return document.WorkflowSteps
+            .SelectMany(s => s.Actions.Select(a => (Step: s, Action: a)))
+            .Where(x => includeAction(x.Action))
+            .OrderBy(x => x.Action.ActionAtUtc)
+            .Select(x => new HistoryActionItemDto(
+                x.Action.ActionType.ToString(),
+                IdParsing.ToApi(x.Action.ActorUserId),
+                x.Action.Actor?.DisplayName ?? "Unknown",
+                x.Action.Comment,
+                x.Action.ActionAtUtc,
+                x.Step.ApproverUserId is int approverId ? IdParsing.ToApi(approverId) : null))
+            .ToList();
     }
 
     private static string BuildSnippet(DocumentSearchIndex index, string? query)

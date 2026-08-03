@@ -35,22 +35,35 @@ public class WorkflowEngineService
     }
 
     public Task<DocumentDto> ApproveAsync(int stepId, WorkflowActionRequest request, CancellationToken cancellationToken = default)
-        => ExecuteActionAsync(stepId, WorkflowActionType.Approve, request, cancellationToken);
+    {
+        EnsureCommentRequired(request.Comment, "A comment is required before approving.");
+        return ExecuteActionAsync(stepId, WorkflowActionType.Approve, request, cancellationToken);
+    }
 
     public Task<DocumentDto> RejectAsync(int stepId, WorkflowActionRequest request, CancellationToken cancellationToken = default)
-        => ExecuteActionAsync(stepId, WorkflowActionType.Reject, request, cancellationToken);
+    {
+        EnsureCommentRequired(request.Comment, "A comment/reason is required when rejecting.");
+        return ExecuteActionAsync(stepId, WorkflowActionType.Reject, request, cancellationToken);
+    }
 
     public Task<DocumentDto> ReturnAsync(int stepId, WorkflowActionRequest request, CancellationToken cancellationToken = default)
-        => ExecuteActionAsync(stepId, WorkflowActionType.ReturnForCorrection, request, cancellationToken);
+    {
+        EnsureCommentRequired(request.Comment, "A comment/reason is required when returning for correction.");
+        return ExecuteActionAsync(stepId, WorkflowActionType.ReturnForCorrection, request, cancellationToken);
+    }
 
     public async Task<DocumentDto> CommentAsync(int stepId, WorkflowActionRequest request, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(request.Comment))
-        {
-            throw new DomainException("Comment text is required.");
-        }
-
+        EnsureCommentRequired(request.Comment, "Comment text is required.");
         return await ExecuteActionAsync(stepId, WorkflowActionType.Comment, request, cancellationToken, commentOnly: true);
+    }
+
+    private static void EnsureCommentRequired(string? comment, string message)
+    {
+        if (string.IsNullOrWhiteSpace(comment))
+        {
+            throw new DomainException(message);
+        }
     }
 
     private async Task<DocumentDto> ExecuteActionAsync(
@@ -359,6 +372,7 @@ public class WorkflowEngineService
             document.FinalizedAtUtc,
             document.CancellationReason,
             ParseAdHocIds(document.AdHocApproverUserIdsJson)?.Select(IdParsing.ToApi).ToList(),
+            ParseAdHocIds(document.DownloadAllowedUserIdsJson)?.Select(IdParsing.ToApi).ToList(),
             document.Recipients.Select(r => new DocumentRecipientDto(
                 IdParsing.ToApi(r.Id),
                 r.RecipientName,

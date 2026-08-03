@@ -24,6 +24,7 @@ public record DocumentDto(
     DateTime? FinalizedAtUtc,
     string? CancellationReason,
     IReadOnlyCollection<string>? AdHocApproverUserIds,
+    IReadOnlyCollection<string>? DownloadAllowedUserIds,
     IReadOnlyCollection<DocumentRecipientDto> Recipients,
     IReadOnlyCollection<WorkflowStepDto> WorkflowSteps);
 
@@ -49,6 +50,7 @@ public record CreateDocumentRequest(
     DocumentPriority Priority,
     IReadOnlyCollection<DocumentRecipientInput> Recipients,
     IReadOnlyCollection<string>? AdHocApproverUserIds,
+    IReadOnlyCollection<string>? DownloadAllowedUserIds,
     bool Submit,
     string? IdempotencyKey);
 
@@ -60,6 +62,7 @@ public record UpdateDocumentRequest(
     DocumentPriority Priority,
     IReadOnlyCollection<DocumentRecipientInput>? Recipients,
     IReadOnlyCollection<string>? AdHocApproverUserIds,
+    IReadOnlyCollection<string>? DownloadAllowedUserIds,
     bool Submit,
     string? IdempotencyKey);
 

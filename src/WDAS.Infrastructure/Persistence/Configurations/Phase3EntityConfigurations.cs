@@ -39,7 +39,7 @@ public class PushDeviceRegistrationConfiguration : IEntityTypeConfiguration<Push
     {
         builder.Property(d => d.Id).UseIdentityColumn();
         builder.HasIndex(d => new { d.UserId, d.DeviceToken }).IsUnique();
-        builder.Property(d => d.DeviceToken).HasMaxLength(512).IsRequired();
+        builder.Property(d => d.DeviceToken).HasMaxLength(2048).IsRequired();
         builder.HasOne(d => d.User).WithMany().HasForeignKey(d => d.UserId);
     }
 }

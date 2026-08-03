@@ -183,7 +183,8 @@ public class AttachmentService
     {
         if (size <= 0 || size > _options.MaxFileSizeBytes)
         {
-            throw new DomainException($"File size must be between 1 byte and {_options.MaxFileSizeBytes} bytes.");
+            var maxMb = Math.Max(1, _options.MaxFileSizeBytes / (1024 * 1024));
+            throw new DomainException($"File size must be between 1 byte and {maxMb} MB.");
         }
 
         var extension = Path.GetExtension(fileName);
@@ -197,7 +198,7 @@ public class AttachmentService
     {
         if (workflowStepActionId.HasValue)
         {
-            if (document.Status is not (DocumentStatus.InApproval or DocumentStatus.ReturnedForCorrection))
+            if (document.Status is not (DocumentStatus.InApproval or DocumentStatus.Submitted or DocumentStatus.ReturnedForCorrection))
             {
                 throw new DomainException("Comment attachments are only allowed during active approval.");
             }
@@ -205,15 +206,28 @@ public class AttachmentService
             return;
         }
 
-        if (document.OwnerUserId != _currentUser.UserId && !_currentUser.IsInRole(RoleNames.SuperAdmin))
+        if (document.OwnerUserId == _currentUser.UserId || _currentUser.IsInRole(RoleNames.SuperAdmin))
         {
-            throw new DomainException("Only the document owner can upload attachments.");
+            if (document.Status is DocumentStatus.Draft or DocumentStatus.ReturnedForCorrection)
+            {
+                return;
+            }
         }
 
-        if (document.Status is not (DocumentStatus.Draft or DocumentStatus.ReturnedForCorrection))
+        // Active approver may attach supporting files while deciding.
+        if (document.Status is DocumentStatus.InApproval or DocumentStatus.Submitted)
         {
-            throw new DomainException("Attachments can only be added before submission or during correction.");
+            var userId = _currentUser.UserId;
+            var isActiveApprover = document.WorkflowSteps.Any(s =>
+                s.Status == WorkflowStepStatus.Active &&
+                s.ApproverUserId == userId);
+            if (isActiveApprover)
+            {
+                return;
+            }
         }
+
+        throw new DomainException("You are not allowed to upload attachments for this document.");
     }
 
     private void EnsureCanView(Document document)

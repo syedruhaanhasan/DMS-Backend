@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("WDAS.Infrastructure")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+0d6e9e08bf1fb819e995a38bd7e4d7bb455f322d")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+d50d86f3b4bf3261c121fa4993bbe95d113fadc3")]
 [assembly: System.Reflection.AssemblyProductAttribute("WDAS.Infrastructure")]
 [assembly: System.Reflection.AssemblyTitleAttribute("WDAS.Infrastructure")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

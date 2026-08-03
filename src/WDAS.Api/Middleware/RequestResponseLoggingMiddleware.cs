@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 namespace WDAS.Api.Middleware;
 
 /// <summary>
-/// Logs every HTTP request/response (method, path, status, duration, body) via Serilog.
+/// Logs every https request/response (method, path, status, duration, body) via Serilog.
 /// Bodies are size-capped and sensitive keys are redacted. Logging failures never break the API.
 /// </summary>
 public sealed class RequestResponseLoggingMiddleware
@@ -74,7 +74,7 @@ public sealed class RequestResponseLoggingMiddleware
         if (string.IsNullOrEmpty(bodyText))
         {
             _logger.LogInformation(
-                "HTTP {Method} {Path}{Query} → {StatusCode} in {ElapsedMs}ms",
+                "https {Method} {Path}{Query} → {StatusCode} in {ElapsedMs}ms",
                 request.Method,
                 path,
                 query,
@@ -84,7 +84,7 @@ public sealed class RequestResponseLoggingMiddleware
         else
         {
             _logger.LogInformation(
-                "HTTP {Method} {Path}{Query} → {StatusCode} in {ElapsedMs}ms Body: {ResponseBody}",
+                "https {Method} {Path}{Query} → {StatusCode} in {ElapsedMs}ms Body: {ResponseBody}",
                 request.Method,
                 path,
                 query,
