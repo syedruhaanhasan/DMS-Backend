@@ -150,7 +150,8 @@ public class WorkflowStepConfiguration : IEntityTypeConfiguration<WorkflowStep>
     public void Configure(EntityTypeBuilder<WorkflowStep> builder)
     {
         builder.Property(s => s.Id).UseIdentityColumn();
-        builder.HasIndex(s => new { s.DocumentId, s.StepOrder }).IsUnique();
+        builder.Property(s => s.ApprovalCycle).HasDefaultValue(1);
+        builder.HasIndex(s => new { s.DocumentId, s.ApprovalCycle, s.StepOrder }).IsUnique();
         builder.HasOne(s => s.Document).WithMany(d => d.WorkflowSteps).HasForeignKey(s => s.DocumentId).OnDelete(DeleteBehavior.Cascade);
         builder.HasOne(s => s.WorkflowVersion).WithMany().HasForeignKey(s => s.WorkflowVersionId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(s => s.ApproverUser).WithMany().HasForeignKey(s => s.ApproverUserId).OnDelete(DeleteBehavior.Restrict);
@@ -163,5 +164,17 @@ public class WorkflowStepActionConfiguration : IEntityTypeConfiguration<Workflow
     {
         builder.Property(a => a.Id).UseIdentityColumn();
         builder.HasOne(a => a.Actor).WithMany().HasForeignKey(a => a.ActorUserId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+public class DocumentRevisionConfiguration : IEntityTypeConfiguration<DocumentRevision>
+{
+    public void Configure(EntityTypeBuilder<DocumentRevision> builder)
+    {
+        builder.Property(r => r.Id).UseIdentityColumn();
+        builder.Property(r => r.Subject).HasMaxLength(500);
+        builder.Property(r => r.Amount).HasPrecision(18, 2);
+        builder.HasIndex(r => new { r.DocumentId, r.RevisionNumber }).IsUnique();
+        builder.HasOne(r => r.Document).WithMany().HasForeignKey(r => r.DocumentId).OnDelete(DeleteBehavior.Cascade);
     }
 }

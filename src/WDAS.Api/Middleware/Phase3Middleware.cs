@@ -6,63 +6,105 @@ namespace WDAS.Api.Middleware;
 
 public class AuditViewMiddleware
 {
-    private static readonly HashSet<string> ViewPaths =
-    [
-        "/api/documents/",
-        "/api/repository/",
-        "/api/attachments/"
-    ];
-
     private readonly RequestDelegate _next;
+    private readonly IServiceScopeFactory _scopeFactory;
 
-    public AuditViewMiddleware(RequestDelegate next)
+    public AuditViewMiddleware(RequestDelegate next, IServiceScopeFactory scopeFactory)
     {
         _next = next;
+        _scopeFactory = scopeFactory;
     }
 
-    public async Task InvokeAsync(HttpContext context, IAuditWriter auditWriter, ICurrentUserService currentUser)
+    public async Task InvokeAsync(HttpContext context)
     {
         await _next(context);
 
         if (context.User.Identity?.IsAuthenticated != true ||
-            !HttpMethods.IsGet(context.Request.Method))
+            !HttpMethods.IsGet(context.Request.Method) ||
+            context.Response.StatusCode >= 400)
         {
             return;
         }
 
         var path = context.Request.Path.Value ?? string.Empty;
-        if (!ViewPaths.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+        if (!TryResolveDocumentView(path, out var documentId))
         {
+            // Skip collection/list GETs — auditing every inbox/history poll caused severe lag.
             return;
         }
 
-        if (context.Response.StatusCode >= 400)
-        {
-            return;
-        }
-
-        int? documentId = null;
-        if (path.StartsWith("/api/documents/", StringComparison.OrdinalIgnoreCase) &&
-            int.TryParse(path.Split('/').ElementAtOrDefault(3), out var docId))
-        {
-            documentId = docId;
-        }
-
+        int actorIdCopy;
         try
         {
-            await auditWriter.WriteAsync(new AuditWriteRequest(
-                AuditEventType.View,
-                $"GET {path}",
-                documentId,
-                EntityType: "HttpRequest",
-                EntityId: path,
-                ActorUserId: currentUser.UserId),
-                context.RequestAborted);
+            var currentUser = context.RequestServices.GetRequiredService<ICurrentUserService>();
+            actorIdCopy = currentUser.UserId;
         }
-        catch (Exception)
+        catch
         {
-            // Never fail the user request after the response has already started.
+            return;
         }
+
+        var pathCopy = path;
+        var docIdCopy = documentId;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await using var scope = _scopeFactory.CreateAsyncScope();
+                var auditWriter = scope.ServiceProvider.GetRequiredService<IAuditWriter>();
+                await auditWriter.WriteAsync(
+                    new AuditWriteRequest(
+                        AuditEventType.View,
+                        $"GET {pathCopy}",
+                        docIdCopy,
+                        EntityType: "HttpRequest",
+                        EntityId: pathCopy,
+                        ActorUserId: actorIdCopy),
+                    CancellationToken.None);
+            }
+            catch
+            {
+                // Never fail user browsing because of audit side-effects.
+            }
+        });
+    }
+
+    /// <summary>
+    /// Only single-document / attachment views are audited (not list/search endpoints).
+    /// </summary>
+    private static bool TryResolveDocumentView(string path, out int? documentId)
+    {
+        documentId = null;
+        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length < 3 || !segments[0].Equals("api", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // /api/documents/{id} or /api/documents/{id}/...
+        if (segments[1].Equals("documents", StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(segments[2], out var docId))
+        {
+            documentId = docId;
+            return true;
+        }
+
+        // /api/repository/{archiveId} (not /api/repository/documents)
+        if (segments[1].Equals("repository", StringComparison.OrdinalIgnoreCase)
+            && segments.Length >= 3
+            && !segments[2].Equals("documents", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // /api/attachments/{id}/...
+        if (segments[1].Equals("attachments", StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(segments[2], out _))
+        {
+            return true;
+        }
+
+        return false;
     }
 }
 

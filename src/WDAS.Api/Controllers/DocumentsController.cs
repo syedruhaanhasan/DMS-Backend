@@ -47,6 +47,23 @@ public class DocumentsController : ControllerBase
         return Ok(await _documentService.GetDocumentAsync(id, cancellationToken));
     }
 
+    [HttpGet("{id:int}/revisions")]
+    public async Task<ActionResult<IReadOnlyList<DocumentRevisionSummaryDto>>> ListRevisions(
+        int id,
+        CancellationToken cancellationToken)
+    {
+        return Ok(await _documentService.ListRevisionsAsync(id, cancellationToken));
+    }
+
+    [HttpGet("{id:int}/revisions/{revisionNumber:int}")]
+    public async Task<ActionResult<DocumentRevisionDetailDto>> GetRevision(
+        int id,
+        int revisionNumber,
+        CancellationToken cancellationToken)
+    {
+        return Ok(await _documentService.GetRevisionAsync(id, revisionNumber, cancellationToken));
+    }
+
     [HttpPut("{id:int}")]
     public async Task<ActionResult<DocumentDto>> UpdateDocument(int id, [FromBody] UpdateDocumentRequest request, CancellationToken cancellationToken)
     {

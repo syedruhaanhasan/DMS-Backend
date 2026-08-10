@@ -8,6 +8,11 @@ public class WorkflowStep : Entity
     public int DocumentId { get; set; }
     public int WorkflowVersionId { get; set; }
     public int StepOrder { get; set; }
+    /// <summary>
+    /// Approval attempt for this document (1, 2, …). Bumps when owner resubmits after reject/return
+    /// so prior steps and actions remain visible.
+    /// </summary>
+    public int ApprovalCycle { get; set; } = 1;
     public int? ApproverUserId { get; set; }
     public int? ApproverGroupId { get; set; }
     public string? GroupName { get; set; }

@@ -48,7 +48,7 @@ public class WorkflowEngineRules
     public static bool ArePriorStepsComplete(Document document, WorkflowStep step)
     {
         return document.WorkflowSteps
-            .Where(s => s.StepOrder < step.StepOrder)
+            .Where(s => s.ApprovalCycle == step.ApprovalCycle && s.StepOrder < step.StepOrder)
             .All(s => s.Status is WorkflowStepStatus.Approved or WorkflowStepStatus.Skipped);
     }
 

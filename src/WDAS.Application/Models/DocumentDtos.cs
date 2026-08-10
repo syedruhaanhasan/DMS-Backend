@@ -35,7 +35,28 @@ public record DocumentRecipientDto(
     string? ReviewerUserId,
     string? AddedById,
     DateTime? ReviewedAtUtc,
-    string? ReviewComment);
+    string? ReviewComment,
+    /// <summary>Approver step that paused for this reviewer (null = creator-gated review).</summary>
+    string? ReturnWorkflowStepId = null);
+
+public record DocumentRevisionSummaryDto(
+    int RevisionNumber,
+    string Subject,
+    DateTime? SubmittedAtUtc,
+    int? ApprovalCycle,
+    bool IsCurrent);
+
+public record DocumentRevisionDetailDto(
+    int RevisionNumber,
+    bool IsCurrent,
+    string Subject,
+    string BodyHtml,
+    decimal? Amount,
+    DocumentPriority Priority,
+    DateTime? SubmittedAtUtc,
+    int? ApprovalCycle,
+    IReadOnlyCollection<DocumentRecipientDto> Recipients,
+    IReadOnlyCollection<WorkflowStepDto> WorkflowSteps);
 
 public record AddReviewerRequest(string ReviewerUserId);
 
@@ -73,6 +94,7 @@ public record DocumentRecipientInput(string RecipientName, string? RecipientEmai
 public record WorkflowStepDto(
     string Id,
     int StepOrder,
+    int ApprovalCycle,
     string? ApproverUserId,
     string? ApproverDisplayName,
     string? GroupName,

@@ -85,6 +85,7 @@ public class WorkflowEngineService
 
         var document = await _db.Documents
             .Include(d => d.WorkflowSteps)
+            .Include(d => d.Recipients)
             .FirstOrDefaultAsync(d => d.Id == documentId, cancellationToken)
             ?? throw new DomainException("Document not found.");
 
@@ -163,6 +164,8 @@ public class WorkflowEngineService
                 break;
             case WorkflowActionType.Reject:
                 HandleReject(document, step, now);
+                // Keep assigned reviewers (and their review notes) so the creator can still see
+                // approver-added reviews on the workflow chart after rejection.
                 break;
             case WorkflowActionType.ReturnForCorrection:
                 HandleReturn(document, step, now);
@@ -238,6 +241,8 @@ public class WorkflowEngineService
         step.CompletedAtUtc = now;
         step.UpdatedAtUtc = now;
 
+        var cycleSteps = document.WorkflowSteps.Where(s => s.ApprovalCycle == step.ApprovalCycle);
+
         var approvalSequence = await _db.WorkflowVersions
             .Where(v => v.Id == step.WorkflowVersionId)
             .Select(v => v.ApprovalSequence)
@@ -245,7 +250,7 @@ public class WorkflowEngineService
 
         if (approvalSequence == ApprovalSequence.Parallel)
         {
-            if (document.WorkflowSteps.All(s => s.Status is WorkflowStepStatus.Approved or WorkflowStepStatus.Skipped))
+            if (cycleSteps.All(s => s.Status is WorkflowStepStatus.Approved or WorkflowStepStatus.Skipped))
             {
                 document.Status = DocumentStatus.ReadyForFinalization;
                 document.UpdatedAtUtc = now;
@@ -254,7 +259,7 @@ public class WorkflowEngineService
             return;
         }
 
-        var nextStep = document.WorkflowSteps
+        var nextStep = cycleSteps
             .OrderBy(s => s.StepOrder)
             .FirstOrDefault(s => s.Status == WorkflowStepStatus.Pending);
 
@@ -288,7 +293,10 @@ public class WorkflowEngineService
         document.Status = DocumentStatus.Rejected;
         document.UpdatedAtUtc = now;
 
-        foreach (var pending in document.WorkflowSteps.Where(s => s.Id != step.Id && s.Status is WorkflowStepStatus.Pending or WorkflowStepStatus.Active))
+        foreach (var pending in document.WorkflowSteps.Where(s =>
+                     s.ApprovalCycle == step.ApprovalCycle &&
+                     s.Id != step.Id &&
+                     s.Status is WorkflowStepStatus.Pending or WorkflowStepStatus.Active))
         {
             pending.Status = WorkflowStepStatus.Skipped;
             pending.UpdatedAtUtc = now;
@@ -304,7 +312,9 @@ public class WorkflowEngineService
         document.IsBodyLocked = false;
         document.UpdatedAtUtc = now;
 
-        foreach (var pending in document.WorkflowSteps.Where(s => s.Status == WorkflowStepStatus.Pending))
+        foreach (var pending in document.WorkflowSteps.Where(s =>
+                     s.ApprovalCycle == step.ApprovalCycle &&
+                     s.Status == WorkflowStepStatus.Pending))
         {
             pending.Status = WorkflowStepStatus.Skipped;
             pending.UpdatedAtUtc = now;
@@ -380,12 +390,15 @@ public class WorkflowEngineService
                 r.ReviewerUserId is int ru ? IdParsing.ToApi(ru) : null,
                 r.AddedByUserId is int ab ? IdParsing.ToApi(ab) : null,
                 r.ReviewedAtUtc,
-                r.ReviewComment)).ToList(),
+                r.ReviewComment,
+                r.ReturnWorkflowStepId is int rs ? IdParsing.ToApi(rs) : null)).ToList(),
             document.WorkflowSteps
-                .OrderBy(s => s.StepOrder)
+                .OrderBy(s => s.ApprovalCycle)
+                .ThenBy(s => s.StepOrder)
                 .Select(s => new WorkflowStepDto(
                     IdParsing.ToApi(s.Id),
                     s.StepOrder,
+                    s.ApprovalCycle < 1 ? 1 : s.ApprovalCycle,
                     s.ApproverUserId is int au ? IdParsing.ToApi(au) : null,
                     s.ApproverUser?.DisplayName,
                     s.GroupName,

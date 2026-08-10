@@ -43,6 +43,9 @@ try
             options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
             options.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
             options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
+            // Persist/return UTC with Z so clients don't treat timestamps as local.
+            options.JsonSerializerOptions.Converters.Add(new WDAS.Api.Serialization.UtcDateTimeJsonConverter());
+            options.JsonSerializerOptions.Converters.Add(new WDAS.Api.Serialization.UtcNullableDateTimeJsonConverter());
         });
 
     // ── Swagger ────────────────────────────────────────────────────────────────

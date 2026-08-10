@@ -16,6 +16,7 @@ public interface IApplicationDbContext
     IQueryable<ApproverGroupMember> ApproverGroupMembers { get; }
     IQueryable<Document> Documents { get; }
     IQueryable<DocumentRecipient> DocumentRecipients { get; }
+    IQueryable<DocumentRevision> DocumentRevisions { get; }
     IQueryable<WorkflowStep> WorkflowSteps { get; }
     IQueryable<WorkflowStepAction> WorkflowStepActions { get; }
     IQueryable<Attachment> Attachments { get; }

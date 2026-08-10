@@ -142,9 +142,11 @@ public class CancellationService
                 r.ReviewerUserId is int ru ? IdParsing.ToApi(ru) : null,
                 r.AddedByUserId is int ab ? IdParsing.ToApi(ab) : null,
                 r.ReviewedAtUtc,
-                r.ReviewComment)).ToList(),
-            document.WorkflowSteps.OrderBy(s => s.StepOrder).Select(s => new WorkflowStepDto(
-                IdParsing.ToApi(s.Id), s.StepOrder, s.ApproverUserId is int au ? IdParsing.ToApi(au) : null, s.ApproverUser?.DisplayName, s.GroupName,
+                r.ReviewComment,
+                r.ReturnWorkflowStepId is int rs ? IdParsing.ToApi(rs) : null)).ToList(),
+            document.WorkflowSteps.OrderBy(s => s.ApprovalCycle).ThenBy(s => s.StepOrder).Select(s => new WorkflowStepDto(
+                IdParsing.ToApi(s.Id), s.StepOrder, s.ApprovalCycle < 1 ? 1 : s.ApprovalCycle,
+                s.ApproverUserId is int au ? IdParsing.ToApi(au) : null, s.ApproverUser?.DisplayName, s.GroupName,
                 s.Status, s.ActivatedAtUtc, s.CompletedAtUtc, s.SlaDueAtUtc, s.IsSlaBreached,
                 s.Actions.OrderBy(a => a.ActionAtUtc).Select(a => new WorkflowStepActionDto(
                     IdParsing.ToApi(a.Id), IdParsing.ToApi(a.ActorUserId), a.Actor?.DisplayName ?? "Unknown", a.ActionType, a.Comment, a.ActionAtUtc)).ToList())).ToList());

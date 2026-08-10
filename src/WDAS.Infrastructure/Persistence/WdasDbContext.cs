@@ -25,6 +25,7 @@ public class WdasDbContext : DbContext, IApplicationDbContext, IUnitOfWork
     public DbSet<ApproverGroupMember> ApproverGroupMembers => Set<ApproverGroupMember>();
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<DocumentRecipient> DocumentRecipients => Set<DocumentRecipient>();
+    public DbSet<DocumentRevision> DocumentRevisions => Set<DocumentRevision>();
     public DbSet<WorkflowStep> WorkflowSteps => Set<WorkflowStep>();
     public DbSet<WorkflowStepAction> WorkflowStepActions => Set<WorkflowStepAction>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
@@ -52,6 +53,7 @@ public class WdasDbContext : DbContext, IApplicationDbContext, IUnitOfWork
     IQueryable<ApproverGroupMember> IApplicationDbContext.ApproverGroupMembers => ApproverGroupMembers;
     IQueryable<Document> IApplicationDbContext.Documents => Documents;
     IQueryable<DocumentRecipient> IApplicationDbContext.DocumentRecipients => DocumentRecipients;
+    IQueryable<DocumentRevision> IApplicationDbContext.DocumentRevisions => DocumentRevisions;
     IQueryable<WorkflowStep> IApplicationDbContext.WorkflowSteps => WorkflowSteps;
     IQueryable<WorkflowStepAction> IApplicationDbContext.WorkflowStepActions => WorkflowStepActions;
     IQueryable<Attachment> IApplicationDbContext.Attachments => Attachments;

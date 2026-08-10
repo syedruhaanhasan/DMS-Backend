@@ -68,10 +68,10 @@ public class MobileAppController : ControllerBase
     [Authorize]
     public async Task<ActionResult<DocumentDto>> Reject(
         int stepId,
-        [FromBody] MobileActionRequest request,
+        [FromBody] MobileActionRequest? request,
         CancellationToken cancellationToken)
     {
-        return Ok(await _mobileApp.RejectAsync(stepId, request, cancellationToken));
+        return Ok(await _mobileApp.RejectAsync(stepId, request ?? new MobileActionRequest(null), cancellationToken));
     }
 
     /// <summary>Return the active workflow step for correction. Comment/reason is required.</summary>
@@ -79,10 +79,10 @@ public class MobileAppController : ControllerBase
     [Authorize]
     public async Task<ActionResult<DocumentDto>> Return(
         int stepId,
-        [FromBody] MobileActionRequest request,
+        [FromBody] MobileActionRequest? request,
         CancellationToken cancellationToken)
     {
-        return Ok(await _mobileApp.ReturnAsync(stepId, request, cancellationToken));
+        return Ok(await _mobileApp.ReturnAsync(stepId, request ?? new MobileActionRequest(null), cancellationToken));
     }
 
     /// <summary>Reviewer Inbox — documents waiting for this user's review.</summary>

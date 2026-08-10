@@ -212,6 +212,136 @@ public class DocumentService
         return MapDocument(document);
     }
 
+    public async Task<IReadOnlyList<DocumentRevisionSummaryDto>> ListRevisionsAsync(
+        int documentId,
+        CancellationToken cancellationToken = default)
+    {
+        var document = await LoadDocumentAsync(documentId, cancellationToken);
+        EnsureCanView(document);
+
+        var currentRev = document.RevisionNumber < 1 ? 1 : document.RevisionNumber;
+        var snapshots = await _db.DocumentRevisions.AsNoTracking()
+            .Where(r => r.DocumentId == documentId)
+            .OrderBy(r => r.RevisionNumber)
+            .ToListAsync(cancellationToken);
+
+        var byNumber = snapshots.ToDictionary(r => r.RevisionNumber);
+        var maxRev = Math.Max(currentRev, byNumber.Keys.DefaultIfEmpty(0).Max());
+        var maxCycle = document.WorkflowSteps.Select(s => s.ApprovalCycle).DefaultIfEmpty(1).Max();
+
+        var list = new List<DocumentRevisionSummaryDto>();
+        for (var n = 1; n <= maxRev; n++)
+        {
+            byNumber.TryGetValue(n, out var snap);
+            var isCurrent = n == currentRev;
+            var cycle = snap?.ApprovalCycle
+                ?? (document.WorkflowSteps.Any(s => s.ApprovalCycle == n) ? n : (int?)null)
+                ?? (isCurrent ? maxCycle : null);
+            list.Add(new DocumentRevisionSummaryDto(
+                n,
+                snap?.Subject ?? (isCurrent ? document.Subject : $"Version {n}"),
+                snap?.SubmittedAtUtc ?? (isCurrent ? document.SubmittedAtUtc : null),
+                cycle,
+                isCurrent));
+        }
+
+        return list;
+    }
+
+    public async Task<DocumentRevisionDetailDto> GetRevisionAsync(
+        int documentId,
+        int revisionNumber,
+        CancellationToken cancellationToken = default)
+    {
+        if (revisionNumber < 1)
+        {
+            throw new DomainException("Revision number must be at least 1.");
+        }
+
+        var document = await LoadDocumentAsync(documentId, cancellationToken);
+        EnsureCanView(document);
+
+        var currentRev = document.RevisionNumber < 1 ? 1 : document.RevisionNumber;
+        var snapshot = await _db.DocumentRevisions.AsNoTracking()
+            .FirstOrDefaultAsync(r => r.DocumentId == documentId && r.RevisionNumber == revisionNumber, cancellationToken);
+
+        var isCurrent = revisionNumber == currentRev;
+        var approvalCycle = snapshot?.ApprovalCycle
+            ?? (document.WorkflowSteps.Any(s => s.ApprovalCycle == revisionNumber) ? revisionNumber : (int?)null)
+            ?? (isCurrent ? document.WorkflowSteps.Select(s => s.ApprovalCycle).DefaultIfEmpty(1).Max() : revisionNumber);
+
+        var cycleSteps = document.WorkflowSteps
+            .Where(s => s.ApprovalCycle == approvalCycle)
+            .OrderBy(s => s.StepOrder)
+            .ToList();
+        var stepIds = cycleSteps.Select(s => s.Id).ToHashSet();
+
+        var recipients = document.Recipients
+            .Where(r => r.ReviewerUserId != null && (
+                (r.ReturnWorkflowStepId.HasValue && stepIds.Contains(r.ReturnWorkflowStepId.Value)) ||
+                (!r.ReturnWorkflowStepId.HasValue && (isCurrent || revisionNumber == 1))))
+            .ToList();
+
+        // If this is an older revision with no creator-gated match, still include approver-added
+        // reviewers whose return step is in this cycle (already covered). For cycle-only history
+        // without ReturnWorkflowStepId match, include reviewers added by approvers of this cycle.
+        if (recipients.Count == 0)
+        {
+            var cycleApproverIds = cycleSteps
+                .Where(s => s.ApproverUserId.HasValue)
+                .Select(s => s.ApproverUserId!.Value)
+                .ToHashSet();
+            recipients = document.Recipients
+                .Where(r => r.ReviewerUserId != null &&
+                            r.AddedByUserId.HasValue &&
+                            cycleApproverIds.Contains(r.AddedByUserId.Value))
+                .ToList();
+        }
+
+        var subject = snapshot?.Subject ?? (isCurrent ? document.Subject : $"Version {revisionNumber}");
+        var body = snapshot?.BodyHtml ?? (isCurrent ? document.BodyHtml : "<p><em>Content was not archived for this version.</em></p>");
+        var amount = snapshot?.Amount ?? (isCurrent ? document.Amount : null);
+        var priority = snapshot?.Priority ?? (isCurrent ? document.Priority : DocumentPriority.Normal);
+
+        return new DocumentRevisionDetailDto(
+            revisionNumber,
+            isCurrent,
+            subject,
+            body,
+            amount,
+            priority,
+            snapshot?.SubmittedAtUtc ?? (isCurrent ? document.SubmittedAtUtc : null),
+            approvalCycle,
+            recipients.Select(r => new DocumentRecipientDto(
+                IdParsing.ToApi(r.Id),
+                r.RecipientName,
+                r.RecipientEmail,
+                r.ReviewerUserId is int ru ? IdParsing.ToApi(ru) : null,
+                r.AddedByUserId is int ab ? IdParsing.ToApi(ab) : null,
+                r.ReviewedAtUtc,
+                r.ReviewComment,
+                r.ReturnWorkflowStepId is int rs ? IdParsing.ToApi(rs) : null)).ToList(),
+            cycleSteps.Select(s => new WorkflowStepDto(
+                IdParsing.ToApi(s.Id),
+                s.StepOrder,
+                s.ApprovalCycle < 1 ? 1 : s.ApprovalCycle,
+                s.ApproverUserId is int au ? IdParsing.ToApi(au) : null,
+                s.ApproverUser?.DisplayName,
+                s.GroupName,
+                s.Status,
+                s.ActivatedAtUtc,
+                s.CompletedAtUtc,
+                s.SlaDueAtUtc,
+                s.IsSlaBreached,
+                s.Actions.OrderBy(a => a.ActionAtUtc).Select(a => new WorkflowStepActionDto(
+                    IdParsing.ToApi(a.Id),
+                    IdParsing.ToApi(a.ActorUserId),
+                    a.Actor?.DisplayName ?? "Unknown",
+                    a.ActionType,
+                    a.Comment,
+                    a.ActionAtUtc)).ToList())).ToList());
+    }
+
     /// <summary>
     /// The first time the assigned approver of the active step opens a document, record it as
     /// "read" so the owner can see their document has been viewed by the approver.
@@ -430,6 +560,7 @@ public class DocumentService
     {
         var document = await _db.Documents
             .Include(d => d.Owner)
+            .Include(d => d.Recipients)
             .FirstOrDefaultAsync(d => d.Id == documentId, cancellationToken)
             ?? throw new DomainException("Document not found.");
         EnsureOwner(document);
@@ -437,6 +568,10 @@ public class DocumentService
         if (document.Status == DocumentStatus.ReturnedForCorrection && !document.IsBodyLocked)
         {
             // Idempotent: already opened for correction (e.g. prior Update click succeeded).
+            // Keep completed review history; only drop incomplete reviewers / creator gate.
+            ClearPendingAssignedReviewers(document);
+            document.CreatorReviewerUserIdsJson = null;
+            await SaveAsync(cancellationToken);
             return await GetDocumentDtoAsync(document.Id, cancellationToken);
         }
 
@@ -445,14 +580,72 @@ public class DocumentService
             throw new DomainException("Only rejected documents can be revised for a new version.");
         }
 
+        // Freeze the rejected revision's content before opening a new version number.
+        var priorCycle = await _db.WorkflowSteps.AsNoTracking()
+            .Where(s => s.DocumentId == document.Id)
+            .Select(s => (int?)s.ApprovalCycle)
+            .MaxAsync(cancellationToken) ?? 1;
+        await UpsertRevisionSnapshotAsync(document, priorCycle, cancellationToken);
+
         var now = _clock.UtcNow;
         document.RevisionNumber = document.RevisionNumber < 1 ? 2 : document.RevisionNumber + 1;
         document.Status = DocumentStatus.ReturnedForCorrection;
         document.IsBodyLocked = false;
         document.UpdatedAtUtc = now;
 
+        // Preserve completed reviewer history (incl. approver-added reviews) for the workflow chart.
+        // Clear only unfinished reviewers and the creator gate so resubmit starts fresh with approvers.
+        ClearPendingAssignedReviewers(document);
+        document.CreatorReviewerUserIdsJson = null;
+
         await SaveAsync(cancellationToken);
         return await GetDocumentDtoAsync(document.Id, cancellationToken);
+    }
+
+    /// <summary>
+    /// Removes unfinished reviewers only. Completed reviews stay for workflow history display.
+    /// </summary>
+    internal static void ClearPendingAssignedReviewers(Document document)
+    {
+        var pending = document.Recipients
+            .Where(r => r.ReviewerUserId != null && r.ReviewedAtUtc == null)
+            .ToList();
+
+        foreach (var reviewer in pending)
+        {
+            document.Recipients.Remove(reviewer);
+        }
+    }
+
+    /// <summary>
+    /// Removes all assigned reviewers from a document while keeping approver routing intact.
+    /// </summary>
+    internal static void ClearAssignedReviewers(Document document)
+    {
+        var reviewers = document.Recipients.Where(r => r.ReviewerUserId != null).ToList();
+        if (reviewers.Count == 0 && string.IsNullOrWhiteSpace(document.CreatorReviewerUserIdsJson))
+        {
+            return;
+        }
+
+        foreach (var reviewer in reviewers)
+        {
+            document.Recipients.Remove(reviewer);
+        }
+
+        document.CreatorReviewerUserIdsJson = null;
+
+        var remainingNames = document.Recipients
+            .Where(r => r.ReviewerUserId is null)
+            .Select(r => r.RecipientName)
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (remainingNames.Count > 0)
+        {
+            document.ToRecipients = string.Join(", ", remainingNames);
+        }
     }
 
     public async Task DeleteDocumentAsync(int documentId, CancellationToken cancellationToken = default)
@@ -587,16 +780,19 @@ public class DocumentService
 
         if (document.Status == DocumentStatus.ReturnedForCorrection)
         {
-            await ClearWorkflowStepsAsync(document.Id, cancellationToken);
+            // Keep prior cycle steps/actions (through reject/return) visible on the document.
+            await ArchivePriorApprovalCycleAsync(document, cancellationToken);
         }
 
         if (await RequiresReviewerGateAsync(document, cancellationToken))
         {
-            await ClearWorkflowStepsAsync(document.Id, cancellationToken);
-            await ResetRecipientReviewStateAsync(document.Id, cancellationToken);
+            await ArchivePriorApprovalCycleAsync(document, cancellationToken);
+            // Only reset creator-gated reviewers — never wipe approver-added completed history.
+            await ResetCreatorGatedReviewStateAsync(document.Id, cancellationToken);
 
             var now = _clock.UtcNow;
-            foreach (var reviewer in document.Recipients.Where(r => r.ReviewerUserId != null))
+            foreach (var reviewer in document.Recipients.Where(r =>
+                         r.ReviewerUserId != null && r.ReturnWorkflowStepId == null))
             {
                 reviewer.ReviewedAtUtc = null;
                 reviewer.ReviewComment = null;
@@ -609,6 +805,7 @@ public class DocumentService
             document.SubmittedAtUtc = now;
             document.SubmitIdempotencyKey = idempotencyKey ?? Guid.NewGuid().ToString();
             document.UpdatedAtUtc = now;
+            await UpsertRevisionSnapshotAsync(document, approvalCycle: null, cancellationToken);
             return;
         }
 
@@ -625,20 +822,7 @@ public class DocumentService
         var creatorReviewerIds = ParseCreatorReviewerIds(document.CreatorReviewerUserIdsJson);
         if (creatorReviewerIds.Count == 0)
         {
-            creatorReviewerIds = document.Recipients
-                .Where(r => r.ReviewerUserId != null && r.AddedByUserId == document.OwnerUserId)
-                .Select(r => r.ReviewerUserId!.Value)
-                .Distinct()
-                .ToList();
-
-            if (creatorReviewerIds.Count > 0)
-            {
-                document.CreatorReviewerUserIdsJson = JsonSerializer.Serialize(creatorReviewerIds);
-            }
-        }
-
-        if (creatorReviewerIds.Count == 0)
-        {
+            // Do not resurrect historical completed reviews into a new creator gate.
             return;
         }
 
@@ -722,7 +906,26 @@ public class DocumentService
     }
 
     /// <summary>
+    /// Clears review completion only for creator-gated reviewers (not approver-added history).
+    /// </summary>
+    private async Task ResetCreatorGatedReviewStateAsync(int documentId, CancellationToken cancellationToken)
+    {
+        var now = _clock.UtcNow;
+        await _db.DocumentRecipients
+            .Where(r => r.DocumentId == documentId &&
+                        r.ReviewerUserId != null &&
+                        r.ReturnWorkflowStepId == null)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(r => r.ReviewedAtUtc, (DateTime?)null)
+                    .SetProperty(r => r.ReviewComment, (string?)null)
+                    .SetProperty(r => r.UpdatedAtUtc, now),
+                cancellationToken);
+    }
+
+    /// <summary>
     /// Initial submit with any linked reviewer must gate approval until review completes.
+    /// Completed historical reviews (e.g. after reject) must not re-trigger the gate.
     /// </summary>
     private async Task<bool> RequiresReviewerGateAsync(Document document, CancellationToken cancellationToken)
     {
@@ -736,12 +939,21 @@ public class DocumentService
             return true;
         }
 
-        if (document.Recipients.Any(r => r.ReviewerUserId != null))
+        // Only unfinished creator-gated reviewers (no return step) force a new review gate.
+        if (document.Recipients.Any(r =>
+                r.ReviewerUserId != null &&
+                r.ReviewedAtUtc == null &&
+                r.ReturnWorkflowStepId == null))
         {
             return true;
         }
 
-        return await DocumentHasAssignedReviewersAsync(document.Id, cancellationToken);
+        return await _db.DocumentRecipients.AsNoTracking()
+            .AnyAsync(r => r.DocumentId == document.Id &&
+                           r.ReviewerUserId != null &&
+                           r.ReviewedAtUtc == null &&
+                           r.ReturnWorkflowStepId == null,
+                cancellationToken);
     }
 
     private async Task<WorkflowVersion> LoadActiveWorkflowVersionAsync(int workflowId, CancellationToken cancellationToken) =>
@@ -751,6 +963,40 @@ public class DocumentService
                 .ThenInclude(g => g.Members)
             .FirstOrDefaultAsync(v => v.WorkflowId == workflowId && v.State == WorkflowVersionState.Active, cancellationToken)
             ?? throw new DomainException("Active workflow version not found.");
+
+    /// <summary>
+    /// Closes any still-open steps from the previous approval attempt without deleting history.
+    /// Prior Approve / Reject / Return / Comment actions remain attached for display.
+    /// </summary>
+    private async Task ArchivePriorApprovalCycleAsync(Document document, CancellationToken cancellationToken)
+    {
+        var now = _clock.UtcNow;
+
+        if (document.WorkflowSteps.Count > 0)
+        {
+            foreach (var step in document.WorkflowSteps.Where(s =>
+                         s.Status is WorkflowStepStatus.Active
+                             or WorkflowStepStatus.Pending
+                             or WorkflowStepStatus.Paused))
+            {
+                step.Status = WorkflowStepStatus.Skipped;
+                step.UpdatedAtUtc = now;
+            }
+
+            return;
+        }
+
+        await _db.WorkflowSteps
+            .Where(s => s.DocumentId == document.Id &&
+                        (s.Status == WorkflowStepStatus.Active ||
+                         s.Status == WorkflowStepStatus.Pending ||
+                         s.Status == WorkflowStepStatus.Paused))
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(s => s.Status, WorkflowStepStatus.Skipped)
+                    .SetProperty(s => s.UpdatedAtUtc, now),
+                cancellationToken);
+    }
 
     private async Task ClearWorkflowStepsAsync(int documentId, CancellationToken cancellationToken)
     {
@@ -820,6 +1066,13 @@ public class DocumentService
             throw new DomainException("Resolved approval chain is empty.");
         }
 
+        var trackedMaxCycle = document.WorkflowSteps.Select(s => s.ApprovalCycle).DefaultIfEmpty(0).Max();
+        var dbMaxCycle = await _db.WorkflowSteps.AsNoTracking()
+            .Where(s => s.DocumentId == document.Id)
+            .Select(s => (int?)s.ApprovalCycle)
+            .MaxAsync(cancellationToken) ?? 0;
+        var approvalCycle = Math.Max(trackedMaxCycle, dbMaxCycle) + 1;
+
         var now = _clock.UtcNow;
         document.WorkflowVersionId = workflowVersion.Id;
         document.IsBodyLocked = true;
@@ -837,6 +1090,7 @@ public class DocumentService
                 DocumentId = document.Id,
                 WorkflowVersionId = workflowVersion.Id,
                 StepOrder = resolved.StepOrder,
+                ApprovalCycle = approvalCycle,
                 ApproverUserId = resolved.ApproverUserId,
                 ApproverGroupId = resolved.ApproverGroupId,
                 GroupName = resolved.GroupName,
@@ -849,6 +1103,51 @@ public class DocumentService
                 CreatedAtUtc = now
             });
         }
+
+        await UpsertRevisionSnapshotAsync(document, approvalCycle, cancellationToken);
+    }
+
+    /// <summary>
+    /// Persists (or refreshes) a content snapshot for the document's current revision number.
+    /// </summary>
+    private async Task UpsertRevisionSnapshotAsync(
+        Document document,
+        int? approvalCycle,
+        CancellationToken cancellationToken)
+    {
+        var revNo = document.RevisionNumber < 1 ? 1 : document.RevisionNumber;
+        var existing = await _db.DocumentRevisions
+            .FirstOrDefaultAsync(r => r.DocumentId == document.Id && r.RevisionNumber == revNo, cancellationToken);
+
+        var now = _clock.UtcNow;
+        if (existing is null)
+        {
+            _db.Add(new DocumentRevision
+            {
+                DocumentId = document.Id,
+                RevisionNumber = revNo,
+                Subject = document.Subject,
+                BodyHtml = document.BodyHtml,
+                Amount = document.Amount,
+                Priority = document.Priority,
+                ApprovalCycle = approvalCycle,
+                SubmittedAtUtc = document.SubmittedAtUtc ?? now,
+                CreatedAtUtc = now,
+            });
+            return;
+        }
+
+        existing.Subject = document.Subject;
+        existing.BodyHtml = document.BodyHtml;
+        existing.Amount = document.Amount;
+        existing.Priority = document.Priority;
+        existing.SubmittedAtUtc = document.SubmittedAtUtc ?? existing.SubmittedAtUtc ?? now;
+        if (approvalCycle.HasValue)
+        {
+            existing.ApprovalCycle = approvalCycle;
+        }
+
+        existing.UpdatedAtUtc = now;
     }
 
     private async Task<Document> LoadDocumentAsync(int documentId, CancellationToken cancellationToken)
@@ -1073,12 +1372,15 @@ public class DocumentService
                 r.ReviewerUserId is int ru ? IdParsing.ToApi(ru) : null,
                 r.AddedByUserId is int ab ? IdParsing.ToApi(ab) : null,
                 r.ReviewedAtUtc,
-                r.ReviewComment)).ToList(),
+                r.ReviewComment,
+                r.ReturnWorkflowStepId is int rs ? IdParsing.ToApi(rs) : null)).ToList(),
             document.WorkflowSteps
-                .OrderBy(s => s.StepOrder)
+                .OrderBy(s => s.ApprovalCycle)
+                .ThenBy(s => s.StepOrder)
                 .Select(s => new WorkflowStepDto(
                     IdParsing.ToApi(s.Id),
                     s.StepOrder,
+                    s.ApprovalCycle < 1 ? 1 : s.ApprovalCycle,
                     s.ApproverUserId is int au ? IdParsing.ToApi(au) : null,
                     s.ApproverUser?.DisplayName,
                     s.GroupName,
